@@ -141,5 +141,8 @@ void AutoPickup();
 // Weakness targeting
 void* GetBestWeaknessTrans(void* bodyPartCom);
 
-// Godmode via runtime_invoke (call from main loop when g_MaxDefense is on)
+// Godmode via SetInvincible + HP freeze
 void TickGodmode(Il2CppObject* localPlayer);
+// GMStateManager cheats
+void ApplyNoCostBullet(bool enable);
+void ApplyNocd(bool enable);

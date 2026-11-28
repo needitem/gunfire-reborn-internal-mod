@@ -152,25 +152,19 @@ void MainThread(HMODULE hModule) {
                 }
             }
 
-            // Godmode: freeze HP/Shield/Armor at max every tick
+            // Godmode: SetInvincible + HP/Shield/Armor freeze
             if (g_MaxDefense && localPlayer) {
                 TickGodmode(localPlayer);
             }
 
-            // Keep both normal ammo and perform ammo full while infinite ammo is enabled.
-            if (g_InfiniteAmmo && localPlayer) {
-                static bool ammoOkLog = false;
-                static int ammoNullCount = 0;
-                auto itemProp = GetCurrentWeaponItemProp(localPlayer);
-                if (itemProp) {
-                    if (!ammoOkLog) { ModLog("[GFR Mod] RefillAmmo: itemProp=%p (nulls before: %d)\n", itemProp, ammoNullCount); ammoOkLog = true; }
-                    RefillAmmo(itemProp);
-                } else {
-                    ammoNullCount++;
-                    if (ammoNullCount == 1 || ammoNullCount == 100 || ammoNullCount == 1000) {
-                        ModLog("[GFR Mod] RefillAmmo: itemProp NULL #%d (localPlayer=%p)\n", ammoNullCount, localPlayer);
-                    }
-                }
+            // Infinite ammo: use GMStateManager.SetNoCostBullet(true)
+            if (g_InfiniteAmmo) {
+                ApplyNoCostBullet(true);
+            }
+
+            // No cooldown: use GMStateManager.SetNocd(true)
+            if (g_NoCooldown) {
+                ApplyNocd(true);
             }
 
             // Update aimbot target

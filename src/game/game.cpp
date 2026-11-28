@@ -90,6 +90,10 @@ static Il2CppMethod* g_GetMaxShield = nullptr;
 static Il2CppMethod* g_SetShield = nullptr;
 static Il2CppMethod* g_GetMaxArmor = nullptr;
 static Il2CppMethod* g_SetArmor = nullptr;
+static Il2CppMethod* g_SetNoCostBulletMethod = nullptr;
+static Il2CppMethod* g_SetNocdMethod = nullptr;
+static Il2CppMethod* g_SetInvincible = nullptr;
+static Il2CppClass* g_NewPlayerObject = nullptr;
 
 // ========== COMPREHENSIVE METADATA DUMPER ==========
 // Dumps ALL classes, methods, and fields from Assembly-CSharp to a file
@@ -305,6 +309,17 @@ bool InitGame() {
     }
 
     g_GMStateManager = il2cpp_class_from_name(imgCSharp, "", "GMStateManager");
+    if (g_GMStateManager) {
+        g_SetNoCostBulletMethod = il2cpp_class_get_method_from_name(g_GMStateManager, "SetNoCostBullet", 1);
+        g_SetNocdMethod = il2cpp_class_get_method_from_name(g_GMStateManager, "SetNocd", 1);
+        ModLog("[GFR Mod] GMState: SetNoCostBullet=%p SetNocd=%p\n", (void*)g_SetNoCostBulletMethod, (void*)g_SetNocdMethod);
+    }
+
+    g_NewPlayerObject = il2cpp_class_from_name(imgCSharp, "", "NewPlayerObject");
+    if (g_NewPlayerObject) {
+        g_SetInvincible = il2cpp_class_get_method_from_name(g_NewPlayerObject, "SetInvincible", 1);
+        ModLog("[GFR Mod] NewPlayerObject: SetInvincible=%p\n", (void*)g_SetInvincible);
+    }
 
     // Unity engine function pointers (direct call, not runtime_invoke)
     g_GetPositionInjected = (GetPositionInjected_t)ResolveMethodPtr(imgCore, "UnityEngine", "Transform", "get_position_Injected", 1);
@@ -527,44 +542,70 @@ void* GetBestWeaknessTrans(void* bodyPartCom) {
 
 void TickGodmode(Il2CppObject* localPlayer) {
     if (!localPlayer) return;
-    auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
-    if (!playerProp) return;
-
     static bool godDbg = false;
 
     __try {
-        // Freeze HP at max
-        if (g_GetMaxHP && g_SetHP) {
-            auto maxObj = il2cpp_runtime_invoke(g_GetMaxHP, playerProp, nullptr, nullptr);
-            if (maxObj) {
-                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
-                if (!godDbg) { ModLog("[GFR Mod] Godmode: playerProp=%p HPMax=%lld\n", playerProp, maxVal); }
-                void* args[] = { &maxVal };
-                il2cpp_runtime_invoke(g_SetHP, playerProp, args, nullptr);
-            }
-        } else if (!godDbg) {
-            ModLog("[GFR Mod] Godmode SKIP: GetMaxHP=%p SetHP=%p playerProp=%p\n", (void*)g_GetMaxHP, (void*)g_SetHP, playerProp);
+        // Method 1: SetInvincible(true) on the player object
+        if (g_SetInvincible) {
+            bool val = true;
+            void* args[] = { &val };
+            il2cpp_runtime_invoke(g_SetInvincible, localPlayer, args, nullptr);
+            if (!godDbg) ModLog("[GFR Mod] Godmode: SetInvincible(true) on %p\n", localPlayer);
         }
-        // Freeze Shield at max
-        if (g_GetMaxShield && g_SetShield) {
-            auto maxObj = il2cpp_runtime_invoke(g_GetMaxShield, playerProp, nullptr, nullptr);
-            if (maxObj) {
-                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
-                void* args[] = { &maxVal };
-                il2cpp_runtime_invoke(g_SetShield, playerProp, args, nullptr);
+
+        // Method 2: also freeze HP/Shield/Armor at max as backup
+        auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
+        if (playerProp) {
+            if (g_GetMaxHP && g_SetHP) {
+                auto maxObj = il2cpp_runtime_invoke(g_GetMaxHP, playerProp, nullptr, nullptr);
+                if (maxObj) {
+                    int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                    if (!godDbg) ModLog("[GFR Mod] Godmode: HPMax=%lld\n", maxVal);
+                    void* args[] = { &maxVal };
+                    il2cpp_runtime_invoke(g_SetHP, playerProp, args, nullptr);
+                }
             }
-        }
-        // Freeze Armor at max
-        if (g_GetMaxArmor && g_SetArmor) {
-            auto maxObj = il2cpp_runtime_invoke(g_GetMaxArmor, playerProp, nullptr, nullptr);
-            if (maxObj) {
-                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
-                void* args[] = { &maxVal };
-                il2cpp_runtime_invoke(g_SetArmor, playerProp, args, nullptr);
+            if (g_GetMaxShield && g_SetShield) {
+                auto maxObj = il2cpp_runtime_invoke(g_GetMaxShield, playerProp, nullptr, nullptr);
+                if (maxObj) {
+                    int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                    void* args[] = { &maxVal };
+                    il2cpp_runtime_invoke(g_SetShield, playerProp, args, nullptr);
+                }
+            }
+            if (g_GetMaxArmor && g_SetArmor) {
+                auto maxObj = il2cpp_runtime_invoke(g_GetMaxArmor, playerProp, nullptr, nullptr);
+                if (maxObj) {
+                    int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                    void* args[] = { &maxVal };
+                    il2cpp_runtime_invoke(g_SetArmor, playerProp, args, nullptr);
+                }
             }
         }
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         if (!godDbg) ModLog("[GFR Mod] Godmode EXCEPTION\n");
     }
     godDbg = true;
+}
+
+void ApplyNoCostBullet(bool enable) {
+    if (!g_SetNoCostBulletMethod) return;
+    __try {
+        bool val = enable;
+        void* args[] = { &val };
+        il2cpp_runtime_invoke(g_SetNoCostBulletMethod, nullptr, args, nullptr);
+        static bool logged = false;
+        if (!logged) { ModLog("[GFR Mod] SetNoCostBullet(%d)\n", enable ? 1 : 0); logged = true; }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+void ApplyNocd(bool enable) {
+    if (!g_SetNocdMethod) return;
+    __try {
+        bool val = enable;
+        void* args[] = { &val };
+        il2cpp_runtime_invoke(g_SetNocdMethod, nullptr, args, nullptr);
+        static bool logged = false;
+        if (!logged) { ModLog("[GFR Mod] SetNocd(%d)\n", enable ? 1 : 0); logged = true; }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
 }
