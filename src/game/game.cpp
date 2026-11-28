@@ -122,6 +122,18 @@ void* g_SetHPAddr = nullptr;
 void* g_SetShieldAddr = nullptr;
 void* g_SetArmorAddr = nullptr;
 
+// Anti-cheat bypass
+GetIsReport_t g_OriginalGetIsReport = nullptr;
+void* g_GetIsReportAddr = nullptr;
+EPInit_t g_OriginalEPInit = nullptr;
+void* g_EPInitAddr = nullptr;
+EPVoidMethod_t g_OriginalEPLoginIn = nullptr;
+EPVoidMethod_t g_OriginalEPOnServerLogin = nullptr;
+void* g_EPLoginInAddr = nullptr;
+void* g_EPOnServerLoginAddr = nullptr;
+EPAddScanRule_t g_OriginalEPAddScanRule = nullptr;
+void* g_EPAddScanRuleAddr = nullptr;
+
 // ========== COMPREHENSIVE METADATA DUMPER ==========
 // Dumps ALL classes, methods, and fields from Assembly-CSharp to a file
 
@@ -388,6 +400,15 @@ bool InitGame() {
     g_SetShieldAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Shield", 1);
     g_SetArmorAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Armor", 1);
     printf("[GFR Mod] Godmode: set_HP=%p set_Shield=%p set_Armor=%p\n", g_SetHPAddr, g_SetShieldAddr, g_SetArmorAddr);
+
+    // Anti-cheat bypass
+    g_GetIsReportAddr = ResolveMethodPtr(imgCSharp, "Game", "SecurityManager", "get_IsReport", 0);
+    g_EPInitAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "Init", 2);
+    g_EPLoginInAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "LoginIn", 0);
+    g_EPOnServerLoginAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "OnServerLogin", 0);
+    g_EPAddScanRuleAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "AddScanRule", 2);
+    printf("[GFR Mod] AntiCheat: IsReport=%p EPInit=%p EPLogin=%p EPServerLogin=%p EPScanRule=%p\n",
+           g_GetIsReportAddr, g_EPInitAddr, g_EPLoginInAddr, g_EPOnServerLoginAddr, g_EPAddScanRuleAddr);
 
     return g_GetMonsters && g_GetWeakTrans && g_GetPosition;
 }
@@ -662,4 +683,20 @@ void HookedSetArmor(void* thisPtr, int64_t value, const void* method) {
         return;
     }
     if (g_OriginalSetArmor) g_OriginalSetArmor(thisPtr, value, method);
+}
+
+bool HookedGetIsReport(void* thisPtr, const void* method) {
+    return false;
+}
+
+void HookedEPInit(void* thisPtr, void* epcb, void* sccb, const void* method) {
+}
+
+void HookedEPLoginIn(void* thisPtr, const void* method) {
+}
+
+void HookedEPOnServerLogin(void* thisPtr, const void* method) {
+}
+
+void HookedEPAddScanRule(void* thisPtr, void* str1, void* str2, const void* method) {
 }

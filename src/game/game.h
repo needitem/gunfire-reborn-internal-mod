@@ -205,3 +205,27 @@ extern void* g_SetArmorAddr;
 void HookedSetHP(void* thisPtr, int64_t value, const void* method);
 void HookedSetShield(void* thisPtr, int64_t value, const void* method);
 void HookedSetArmor(void* thisPtr, int64_t value, const void* method);
+
+// Anti-cheat bypass hooks
+typedef bool (*GetIsReport_t)(void* thisPtr, const void* method);
+extern GetIsReport_t g_OriginalGetIsReport;
+extern void* g_GetIsReportAddr;
+bool HookedGetIsReport(void* thisPtr, const void* method);
+
+typedef void (*EPInit_t)(void* thisPtr, void* epcb, void* sccb, const void* method);
+extern EPInit_t g_OriginalEPInit;
+extern void* g_EPInitAddr;
+void HookedEPInit(void* thisPtr, void* epcb, void* sccb, const void* method);
+
+typedef void (*EPVoidMethod_t)(void* thisPtr, const void* method);
+extern EPVoidMethod_t g_OriginalEPLoginIn;
+extern EPVoidMethod_t g_OriginalEPOnServerLogin;
+extern void* g_EPLoginInAddr;
+extern void* g_EPOnServerLoginAddr;
+void HookedEPLoginIn(void* thisPtr, const void* method);
+void HookedEPOnServerLogin(void* thisPtr, const void* method);
+
+typedef void (*EPAddScanRule_t)(void* thisPtr, void* str1, void* str2, const void* method);
+extern EPAddScanRule_t g_OriginalEPAddScanRule;
+extern void* g_EPAddScanRuleAddr;
+void HookedEPAddScanRule(void* thisPtr, void* str1, void* str2, const void* method);

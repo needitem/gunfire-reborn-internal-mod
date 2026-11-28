@@ -98,6 +98,23 @@ bool InstallHooks() {
         MH_CreateHook(g_SetArmorAddr, (void*)HookedSetArmor, (void**)&g_OriginalSetArmor);
     }
 
+    // Anti-cheat bypass hooks
+    if (g_GetIsReportAddr) {
+        MH_CreateHook(g_GetIsReportAddr, (void*)HookedGetIsReport, (void**)&g_OriginalGetIsReport);
+    }
+    if (g_EPInitAddr) {
+        MH_CreateHook(g_EPInitAddr, (void*)HookedEPInit, (void**)&g_OriginalEPInit);
+    }
+    if (g_EPLoginInAddr) {
+        MH_CreateHook(g_EPLoginInAddr, (void*)HookedEPLoginIn, (void**)&g_OriginalEPLoginIn);
+    }
+    if (g_EPOnServerLoginAddr) {
+        MH_CreateHook(g_EPOnServerLoginAddr, (void*)HookedEPOnServerLogin, (void**)&g_OriginalEPOnServerLogin);
+    }
+    if (g_EPAddScanRuleAddr) {
+        MH_CreateHook(g_EPAddScanRuleAddr, (void*)HookedEPAddScanRule, (void**)&g_OriginalEPAddScanRule);
+    }
+
     // Weakness hit hack hooks
     InstallWeaknessHooks();
 
@@ -148,6 +165,13 @@ void RemoveHooks() {
     if (g_SetHPAddr) MH_RemoveHook(g_SetHPAddr);
     if (g_SetShieldAddr) MH_RemoveHook(g_SetShieldAddr);
     if (g_SetArmorAddr) MH_RemoveHook(g_SetArmorAddr);
+
+    // Anti-cheat bypass
+    if (g_GetIsReportAddr) MH_RemoveHook(g_GetIsReportAddr);
+    if (g_EPInitAddr) MH_RemoveHook(g_EPInitAddr);
+    if (g_EPLoginInAddr) MH_RemoveHook(g_EPLoginInAddr);
+    if (g_EPOnServerLoginAddr) MH_RemoveHook(g_EPOnServerLoginAddr);
+    if (g_EPAddScanRuleAddr) MH_RemoveHook(g_EPAddScanRuleAddr);
 
     // Weakness hooks
     RemoveWeaknessHooks();
