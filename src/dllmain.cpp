@@ -1,5 +1,6 @@
 #include <Windows.h>
 #include <cstdio>
+#include <cstdarg>
 #include <thread>
 #include "il2cpp/il2cpp.h"
 #include "game/game.h"
@@ -11,6 +12,20 @@
 
 static HMODULE g_hModule = nullptr;
 static void* g_AttachedThread = nullptr;
+static FILE* g_LogFile = nullptr;
+
+void ModLog(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vprintf(fmt, args);
+    va_end(args);
+    if (g_LogFile) {
+        va_start(args, fmt);
+        vfprintf(g_LogFile, fmt, args);
+        fflush(g_LogFile);
+        va_end(args);
+    }
+}
 
 void MainThread(HMODULE hModule) {
     g_hModule = hModule;
@@ -18,40 +33,57 @@ void MainThread(HMODULE hModule) {
     AllocConsole();
     FILE* f; freopen_s(&f, "CONOUT$", "w", stdout);
 
+    char logPath[MAX_PATH];
+    GetModuleFileNameA(hModule, logPath, MAX_PATH);
+    char* lastSlash = strrchr(logPath, '\\');
+    if (lastSlash) strcpy(lastSlash + 1, "gfr_mod.log");
+    else strcpy(logPath, "gfr_mod.log");
+    fopen_s(&g_LogFile, logPath, "w");
+
+    ModLog("[GFR Mod] MainThread started, log=%s\n", logPath);
     Sleep(2000);
 
     if (!InitIL2CPP()) {
-        printf("[GFR Mod] Failed to init IL2CPP\n");
+        ModLog("[GFR Mod] Failed to init IL2CPP\n");
+        if (g_LogFile) fclose(g_LogFile);
         if (f) fclose(f);
         FreeConsole();
         FreeLibraryAndExitThread(hModule, 0);
         return;
     }
 
+    ModLog("[GFR Mod] IL2CPP initialized OK\n");
+
     if (!InitGame()) {
-        printf("[GFR Mod] Failed to init game\n");
+        ModLog("[GFR Mod] Failed to init game\n");
+        if (g_LogFile) fclose(g_LogFile);
         if (f) fclose(f);
         FreeConsole();
         FreeLibraryAndExitThread(hModule, 0);
         return;
     }
+    ModLog("[GFR Mod] Game initialized OK\n");
 
     auto domain = il2cpp_domain_get();
     if (domain && il2cpp_thread_attach) {
         g_AttachedThread = il2cpp_thread_attach(domain);
     }
-    
+
     if (!InstallHooks()) {
-        printf("[GFR Mod] Failed to install hooks\n");
+        ModLog("[GFR Mod] Failed to install hooks\n");
+        if (g_LogFile) fclose(g_LogFile);
         FreeLibraryAndExitThread(hModule, 0);
         return;
     }
+    ModLog("[GFR Mod] Hooks installed OK\n");
     
     if (!InstallDX11Hooks()) {
-        printf("[GFR Mod] Warning: DX11 hooks failed, ESP disabled\n");
+        ModLog("[GFR Mod] Warning: DX11 hooks failed, ESP disabled\n");
+    } else {
+        ModLog("[GFR Mod] DX11 hooks installed OK\n");
     }
 
-    printf("[GFR Mod] Ready! Press HOME to open menu\n");
+    ModLog("[GFR Mod] Ready! Press HOME to open menu\n");
 
     DWORD lastSpeedCheck = 0;
 
@@ -151,7 +183,7 @@ void MainThread(HMODULE hModule) {
         Sleep(8);
     }
     
-    printf("[GFR Mod] Shutting down...\n");
+    ModLog("[GFR Mod] Shutting down...\n");
 
     // Signal shutdown first
     g_ShuttingDown.store(true, std::memory_order_release);
@@ -185,9 +217,10 @@ void MainThread(HMODULE hModule) {
     // Clear all cached pointers
     g_CachedTarget.valid = false;
 
-    printf("[GFR Mod] Cleanup complete, exiting...\n");
+    ModLog("[GFR Mod] Cleanup complete, exiting...\n");
     Sleep(200);
 
+    if (g_LogFile) fclose(g_LogFile);
     if (f) fclose(f);
     FreeConsole();
     FreeLibraryAndExitThread(hModule, 0);

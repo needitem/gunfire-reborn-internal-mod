@@ -1,0 +1,343 @@
+Database /tmp/gunfire/GameAssembly.dll.i64 already exists.
+Do you want to overwrite it? -> ~L~oad existing
+
+  bytes   pages size description
+--------- ----- ---- --------------------------------------------
+134217728 16384 8192 allocating memory for b-tree...
+268435456 32768 8192 allocating memory for virtual array...
+   262144    32 8192 allocating memory for name pointers...
+-----------------------------------------------------------------
+402915328            total memory allocated
+
+Loading processor module /home/taeho/tools/idapro-9.4/procs/pc.so for metapc...OK
+Loading type libraries...
+Autoanalysis subsystem has been initialized.
+Database for file 'GameAssembly.dll' has been loaded.
+Hex-Rays Decompiler plugin has been loaded (v9.4.0.260714)
+  License: 14-0000-FFFF-88  (1 user)
+  The hotkeys are F5: decompile, Ctrl-F5: decompile all.
+
+  Please check the Edit/Plugins menu for more information.
+Hex-rays version 9.4.0.260714 has been detected, gooMBA plugin ready to use
+Using type parser: legacy
+
+============================================================
+Function: NewPlayerObject.IsIgnoredamage @ 0x18084e2c0
+============================================================
+/tmp/decompile_gunfire.py:30: DeprecationWarning: get_func() is deprecated, use get_func_start or get_func_entry_info()
+  existing = idaapi.get_func(addr)
+  Existing func at 0x18084ddb0, deleting...
+  add_func result: False
+  Could not find/create function at 0x18084e2c0
+
+============================================================
+Function: NewPlayerObject.BeKillView @ 0x180849910
+============================================================
+  Existing func at 0x1808497d0, deleting...
+  add_func result: True
+Bounds: 0x180849910 - 0x180849915 (size: 5)
+
+Pseudocode:
+// attributes: thunk
+void __fastcall sub_180849910(__int64 a1)
+{
+  sub_1803074F0(a1);
+  JUMPOUT(0x180849915LL);
+}
+
+
+============================================================
+Function: NewPlayerObject.BeOverHit @ 0x1808499c0
+============================================================
+  Existing func at 0x180849920, deleting...
+  add_func result: True
+Bounds: 0x1808499c0 - 0x180849b19 (size: 345)
+
+Pseudocode:
+// positive sp value has been detected, the output may be wrong!
+__int64 __fastcall sub_1808499C0(char a1)
+{
+  __int64 v1; // rax
+  __int64 v2; // rbp
+  _BYTE *v3; // rdi
+  __int64 v4; // rsi
+  _DWORD *v5; // r15
+  __int128 v6; // xmm0
+  __int64 v7; // rax
+  __int64 v8; // rbx
+  __int64 v9; // rax
+  __int64 v10; // rax
+  __int64 v11; // r8
+  __int64 v12; // xmm6_8
+  int v13; // edi
+  __int64 v14; // rax
+  __int64 result; // rax
+
+  *(_BYTE *)v1 += v1 + __CFADD__(*v3, a1);
+  *(_OWORD *)(v2 + 16) = v6;
+  *(_QWORD *)(v2 + 32) = *(_QWORD *)(v1 + 16);
+  while ( (unsigned __int8)sub_18114D6B0(v2 + 16, qword_186E42468) != 0 )
+  {
+    v7 = ((__int64 (__fastcall *)(__int64, __int64))unk_18055E6A0)(v2 + 16, qword_186E8FB78);
+    v8 = v7;
+    if ( v7 == 0 )
+    {
+      sub_1803074F0(0);
+LABEL_11:
+      sub_1800AB830(v4, 0, 0);
+      __debugbreak();
+    }
+    v9 = sub_1841306B0(v2 + 96, v7, 0);
+    *(_QWORD *)v2 = *(_QWORD *)v9;
+    *(_DWORD *)(v2 + 8) = *(_DWORD *)(v9 + 8);
+    v10 = sub_184136CF0(v2 + 112, v2, 0);
+    v12 = *(_QWORD *)v10;
+    v13 = *(_DWORD *)(v10 + 8);
+    if ( (*(_BYTE *)(qword_186DC99B8 + 295) & 2) != 0 && *(_DWORD *)(qword_186DC99B8 + 216) == 0 )
+      sub_1802E5C90(qword_186DC99B8);
+    *(_QWORD *)(v2 + 48) = v12;
+    *(_DWORD *)(v2 + 56) = v13;
+    v14 = sub_184137330(v2 + 128, v2 + 48, v11, 0);
+    *(_QWORD *)(v2 + 64) = *(_QWORD *)v14;
+    *(_DWORD *)(v2 + 72) = *(_DWORD *)(v14 + 8);
+    sub_184131490(v8, v2 + 64, 0);
+  }
+  *v5 = 76;
+  result = ((__int64 (__fastcall *)(__int64, __int64))unk_1805CD9B0)(v2 + 16, qword_186EF78C8);
+  if ( v4 != 0 )
+    goto LABEL_11;
+  return result;
+}
+
+
+============================================================
+Function: NewPlayerObject.DeadView @ 0x18084c4f0
+============================================================
+  Existing func at 0x18084c4d0, deleting...
+  add_func result: False
+  Could not find/create function at 0x18084c4f0
+
+============================================================
+Function: NewPlayerObject.FakerDeadView @ 0x18084d370
+============================================================
+  Existing func at 0x18084d120, deleting...
+  add_func result: True
+Bounds: 0x18084d370 - 0x18084d590 (size: 544)
+
+Pseudocode:
+void __fastcall sub_18084D370(__int64 a1, __int64 _RDX, __int64 a3, __int64 a4, int a5, int a6, int a7, int a8)
+{
+  __int64 v8; // rbx
+  int v9; // ebp
+  __int64 v10; // rax
+  __int64 v11; // rcx
+  __int64 v12; // rax
+  __int64 v13; // rax
+  __int64 v14; // rax
+  __int64 v15; // rcx
+  __int64 v16; // rax
+  __int64 v17; // rdx
+
+  __asm { insb }
+  v10 = MEMORY[0x10BCCD9D5](a1, _RDX);
+  *(_BYTE *)(v10 - 117) = __ROR1__(*(_BYTE *)(v10 - 117), 206);
+  if ( (unsigned __int8)((__int64 (__fastcall *)(__int64, _QWORD))sub_183029950)(v11, *(_QWORD *)(v10 + 8)) != 0 )
+  {
+    v12 = *(_QWORD *)(v8 + 296);
+    if ( v12 == 0
+      || (*(_DWORD *)(v12 + 44) = v9, (v13 = *(_QWORD *)(v8 + 296)) == 0)
+      || (*(_DWORD *)(v13 + 48) = v9, (v14 = *(_QWORD *)(v8 + 296)) == 0)
+      || (*(_DWORD *)(v14 + 52) = v9, (v15 = *(_QWORD *)(v8 + 64)) == 0)
+      || (v16 = sub_18296E810(v15, 0)) == 0 )
+    {
+      sub_1803074F0(0);
+      __debugbreak();
+    }
+    LOBYTE(v17) = 1;
+    sub_182EBBB10(v16, v17, 0);
+    sub_180D8D060(v8, 0);
+  }
+  JUMPOUT(0x18084D27CLL);
+}
+
+
+============================================================
+Function: GS2CShowDamageInfo @ 0x1803bc940
+============================================================
+  Existing func at 0x1803bc900, deleting...
+  add_func result: True
+Bounds: 0x1803bc940 - 0x1803bc950 (size: 16)
+
+Pseudocode:
+// positive sp value has been detected, the output may be wrong!
+void __fastcall __noreturn sub_1803BC940()
+{
+  char v0; // bl
+  __int64 v1; // rdi
+  int *v2; // [rsp-8h] [rbp-8h]
+
+  *(_BYTE *)(v1 - 23) &= v0;
+  *v2 >>= (char)v2;
+  __debugbreak();
+}
+
+
+============================================================
+Function: GS2CTeamDamage @ 0x1803be850
+============================================================
+  Existing func at 0x1803be760, deleting...
+  add_func result: True
+Bounds: 0x1803be850 - 0x1803be941 (size: 241)
+The decompiler assumes that the segment '.rdata' is read-only because of its NAME.
+All data references to the segment will be replaced by constant values.
+This may lead to drastic changes in the decompiler output.
+If the segment is not read-only, please change the segment NAME.
+
+In general, the decompiler checks the segment permissions, class, and name
+to determine if it is read-only.
+ -> OK
+
+Pseudocode:
+// positive sp value has been detected, the output may be wrong!
+void __fastcall sub_1803BE850(__int64 a1, __int64 a2, __int64 a3, __int64 a4, int a5, __int64 a6)
+{
+  __int64 v6; // rbx
+  __int64 v7; // rdi
+  __int64 v8; // rbx
+  __int64 v9; // rax
+  __int64 v10; // rbx
+  __int64 v11; // rax
+  __int64 v12; // rbx
+  __int64 v13; // rax
+  __int64 v14; // rbx
+  __int64 v15; // rax
+
+  sub_180796570(v6, a2, a3);
+  v8 = *(_QWORD *)(*(_QWORD *)(v7 + 8) + 56LL);
+  v9 = sub_18032DC00("UnityEngine.UI.Tests");
+  sub_1826FF720(v8, v9, 0);
+  sub_181ABF220(*(_QWORD *)(*(_QWORD *)(v7 + 8) + 64LL), 0, 0);
+  v10 = *(_QWORD *)(*(_QWORD *)(v7 + 8) + 72LL);
+  v11 = sub_18032DC00("d4f464c7-9b15-460d-b4bc-2cacd1c1df73");
+  sub_180796570(v10, v11, 0);
+  v12 = *(_QWORD *)(*(_QWORD *)(v7 + 8) + 80LL);
+  v13 = sub_18032DC00("1.0.0.0");
+  sub_182FC40E0(v12, v13, 0);
+  v14 = *(_QWORD *)(*(_QWORD *)(v7 + 8) + 88LL);
+  v15 = sub_18032DC00("2018.4.36f1");
+  sub_180796570(v14, v15, 0);
+  ((void (__fastcall *)(_QWORD, _QWORD))unk_180759CA0)(*(_QWORD *)(*(_QWORD *)(v7 + 8) + 96LL), 0);
+  sub_180796620(*(_QWORD *)(*(_QWORD *)(v7 + 8) + 104LL), 258, 0);
+  ((void (__fastcall *)(_QWORD, _QWORD))unk_180759CA0)(*(_QWORD *)(*(_QWORD *)(v7 + 8) + 112LL), 0);
+  JUMPOUT(0x180A28290LL);
+}
+
+
+============================================================
+Function: BeHitDirection @ 0x180b470f0
+============================================================
+  Existing func at 0x180b46f30, deleting...
+  add_func result: True
+Bounds: 0x180b470f0 - 0x180b471e0 (size: 240)
+
+Pseudocode:
+// positive sp value has been detected, the output may be wrong!
+void __fastcall sub_180B470F0()
+{
+  __int64 v0; // rax
+  __int64 v1; // rbx
+  __int64 v2; // rsi
+  __int64 v3; // rax
+  __int64 v4; // rax
+
+  ((void (__fastcall *)(__int64))unk_180923B40)(v0);
+  v3 = ((__int64 (__fastcall *)(_QWORD))unk_1807511B0)(0);
+  if ( v3 == 0 )
+    goto LABEL_13;
+  ((void (__fastcall *)(__int64, __int64, __int64, _QWORD, __int64, __int64))sub_181C7B160)(
+    v3,
+    qword_186E934F0,
+    qword_186E95818,
+    0,
+    v2,
+    qword_186E031D8);
+  if ( *(_DWORD *)(v1 + 52) == 1 )
+  {
+    if ( (*(_BYTE *)(qword_186F281C8 + 295) & 2) != 0 && *(_DWORD *)(qword_186F281C8 + 216) == 0 )
+      sub_1802E5C90(qword_186F281C8);
+    if ( byte_186D8D80D == 0 )
+    {
+      sub_1802D7920(27604);
+      byte_186D8D80D = 1;
+    }
+    v4 = ((__int64 (__fastcall *)(_QWORD))unk_1807511B0)(0);
+    if ( v4 == 0 )
+    {
+LABEL_13:
+      sub_1803074F0(0);
+      JUMPOUT(0x180B471E0LL);
+    }
+    ((void (__fastcall *)(__int64, __int64, __int64, __int64, __int64))sub_181C88940)(
+      v4,
+      qword_186DF4D48,
+      qword_186DF4E88,
+      v2,
+      qword_186E06E98);
+  }
+  if ( *(_BYTE *)(v1 + 80) != 0 )
+    sub_180B49400();
+}
+
+
+============================================================
+Function: GetDamageType @ 0x180b496a0
+============================================================
+  Existing func at 0x180b49400, deleting...
+  add_func result: True
+Bounds: 0x180b496a0 - 0x180b49772 (size: 210)
+
+Pseudocode:
+// positive sp value has been detected, the output may be wrong!
+__int64 __fastcall sub_180B496A0()
+{
+  char v0; // al
+  __int64 v1; // rbp
+  char v2; // si
+  __int64 v3; // r12
+  _DWORD *v4; // r13
+  __int64 v5; // rax
+  __int64 v6; // rbx
+  __int64 v7; // rax
+  __int64 result; // rax
+
+  if ( v0 != 0 )
+  {
+    v5 = ((__int64 (__fastcall *)(__int64, __int64))unk_18055E6A0)(v1 + 24, qword_186E8F4C8);
+    v6 = v5;
+    if ( v5 == 0 )
+    {
+      sub_1803074F0(0);
+      sub_1803074F0(0);
+      __debugbreak();
+    }
+    v7 = ((__int64 (__fastcall *)(__int64, _QWORD))sub_182ED0700)(v5, 0);
+    if ( (unsigned __int8)((__int64 (__fastcall *)(__int64, __int64, _QWORD))sub_183029950)(v7, qword_186E427A8, 0) == 0 )
+      JUMPOUT(0x180B49690LL);
+    *(_BYTE *)(v6 + 24) = v2 ^ 1;
+    *v4 = 213;
+  }
+  else
+  {
+    *v4 = 213;
+  }
+  result = ((__int64 (__fastcall *)(__int64, __int64))unk_1805CD9B0)(v1 + 24, qword_186EF72C8);
+  if ( v3 != 0 )
+  {
+    sub_1800AB830(v3, 0, 0);
+    __debugbreak();
+  }
+  return result;
+}
+
+Flushing buffers, please wait...ok
+Unloading IDP module /home/taeho/tools/idapro-9.4/procs/pc.so...

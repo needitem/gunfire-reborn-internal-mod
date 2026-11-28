@@ -1,0 +1,32 @@
+// GFR God Mode v5 - Auto-scan results
+// Anti-cheat: IsImmortal=0000000000000000, ClientRecordImmortal=0000000000000000, InitScanner=0000000000000000, ClientCheat=0000000000000000
+
+
+// === Scanning PlayerProp ===
+[HOOK CANDIDATE] PlayerProp.PropObject.OnDestroyInPool(0) @ 00007FF877E83920 (class=2)
+
+// === Scanning PropObject ===
+[HOOK CANDIDATE] PropObject.PropObject.OnDestroyInPool(0) @ 00007FF877E83920 (class=2)
+// HeroCtrl: class not found
+// NewPlayer: class not found
+
+// === Scanning NewPlayerObject ===
+[HOOK CANDIDATE] NewPlayerObject.NewPlayerObject.Destroy(0) @ 00007FF87832C7C0 (class=2)
+[HOOK CANDIDATE] NewPlayerObject.NewPlayerObject.BeKillView(1) @ 00007FF878329910 (class=2)
+[HOOK CANDIDATE] NewPlayerObject.NewPlayerObject.DeadView(0) @ 00007FF87832C4F0 (class=2)
+[HOOK CANDIDATE] NewPlayerObject.NewPlayerObject.FakerDeadView(0) @ 00007FF87832D370 (class=2)
+[HOOK CANDIDATE] NewPlayerObject.NewPlayerObject.AloneFakerDeadView(0) @ 00007FF878329730 (class=2)
+
+// === Scanning HeroAttackCtrl ===
+// HeroCameraManager: class not found
+// BloodBarCom: class not found
+// HeroMoveCtrl: class not found
+
+// === Scanning s2cnetwar ===
+[S2C] s2cnetwar.GS2CWStatusHP(1) @ 00007FF877EA11D0
+[S2C] s2cnetwar.GS2CShowDamageInfo(1) @ 00007FF877E9C940
+[S2C] s2cnetwar.GS2CTeamDamage(1) @ 00007FF877E9E850
+[S2C] s2cnetwar.GS2CShowDetailDam(1) @ 00007FF877E9C9B0
+[S2C] s2cnetaddobject.GS2CPropChange(1) @ 00007FF877E8BF10
+
+// Total candidates: 7
