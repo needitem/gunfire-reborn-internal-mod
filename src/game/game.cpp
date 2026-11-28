@@ -354,19 +354,23 @@ Il2CppObject* GetLocalPlayer() {
 Il2CppObject* GetCurrentWeaponItemProp(Il2CppObject* localPlayer) {
     if (!localPlayer) return nullptr;
 
+    static bool chainDbg = false;
+
     auto playerCom = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERCOM);
-    if (!playerCom) return nullptr;
+    if (!playerCom) { if (!chainDbg) { ModLog("[GFR Mod] WeaponChain: playerCom NULL @ 0x%zx\n", OFFSET_PLAYERCOM); chainDbg = true; } return nullptr; }
 
     auto curWeaponSlot = *(Il2CppObject**)((char*)playerCom + OFFSET_CURWEAPONASSLOT);
-    if (!curWeaponSlot) return nullptr;
+    if (!curWeaponSlot) { if (!chainDbg) { ModLog("[GFR Mod] WeaponChain: curWeaponSlot NULL @ 0x%zx\n", OFFSET_CURWEAPONASSLOT); chainDbg = true; } return nullptr; }
 
     auto fstASObj = *(Il2CppObject**)((char*)curWeaponSlot + OFFSET_FSTASOBJ);
-    if (!fstASObj) return nullptr;
+    if (!fstASObj) { if (!chainDbg) { ModLog("[GFR Mod] WeaponChain: fstASObj NULL @ 0x%zx\n", OFFSET_FSTASOBJ); chainDbg = true; } return nullptr; }
 
     auto reloadCom = *(Il2CppObject**)((char*)fstASObj + OFFSET_RELOADCOM);
-    if (!reloadCom) return nullptr;
+    if (!reloadCom) { if (!chainDbg) { ModLog("[GFR Mod] WeaponChain: reloadCom NULL @ 0x%zx\n", OFFSET_RELOADCOM); chainDbg = true; } return nullptr; }
 
-    return *(Il2CppObject**)((char*)reloadCom + OFFSET_ITEMPROP);
+    auto itemProp = *(Il2CppObject**)((char*)reloadCom + OFFSET_ITEMPROP);
+    if (!chainDbg && itemProp) { ModLog("[GFR Mod] WeaponChain OK: com=%p slot=%p fst=%p reload=%p item=%p\n", playerCom, curWeaponSlot, fstASObj, reloadCom, itemProp); chainDbg = true; }
+    return itemProp;
 }
 
 void RefillAmmo(Il2CppObject* itemProp) {

@@ -159,13 +159,17 @@ void MainThread(HMODULE hModule) {
 
             // Keep both normal ammo and perform ammo full while infinite ammo is enabled.
             if (g_InfiniteAmmo && localPlayer) {
-                static bool ammoDbg = false;
+                static bool ammoOkLog = false;
+                static int ammoNullCount = 0;
                 auto itemProp = GetCurrentWeaponItemProp(localPlayer);
                 if (itemProp) {
-                    if (!ammoDbg) { ModLog("[GFR Mod] RefillAmmo: itemProp=%p\n", itemProp); ammoDbg = true; }
+                    if (!ammoOkLog) { ModLog("[GFR Mod] RefillAmmo: itemProp=%p (nulls before: %d)\n", itemProp, ammoNullCount); ammoOkLog = true; }
                     RefillAmmo(itemProp);
-                } else if (!ammoDbg) {
-                    ModLog("[GFR Mod] RefillAmmo: itemProp NULL (localPlayer=%p)\n", localPlayer);
+                } else {
+                    ammoNullCount++;
+                    if (ammoNullCount == 1 || ammoNullCount == 100 || ammoNullCount == 1000) {
+                        ModLog("[GFR Mod] RefillAmmo: itemProp NULL #%d (localPlayer=%p)\n", ammoNullCount, localPlayer);
+                    }
                 }
             }
 
