@@ -2,6 +2,7 @@
 #include "../render/dx11.h"
 #include "../features/settings.h"
 #include "../features/aimbot.h"
+#include "../features/norecoil.h"
 #include "../game/game.h"
 #include <MinHook.h>
 #include <cstdio>
@@ -21,6 +22,10 @@ static SetArmor_t g_OriginalSetArmor = nullptr;
 // No cooldown hook
 typedef bool (*SkillCDIsZero_t)(void* thisPtr, int skillId);
 static SkillCDIsZero_t g_OriginalSkillCDIsZero = nullptr;
+
+// PropChange hook (catch-all damage prevention)
+typedef void (*PropChange_t)(void* thisPtr, void* args);
+static PropChange_t g_OriginalPropChange = nullptr;
 
 static bool HookedIsIgnoredamage(void* thisPtr) {
     if (g_MaxDefense) {
@@ -82,6 +87,59 @@ static bool HookedSkillCDIsZero(void* thisPtr, int skillId) {
     return g_OriginalSkillCDIsZero ? g_OriginalSkillCDIsZero(thisPtr, skillId) : false;
 }
 
+extern Il2CppMethod* g_GetMaxHP;
+extern Il2CppMethod* g_SetHP;
+extern Il2CppMethod* g_GetMaxShield;
+extern Il2CppMethod* g_SetShield;
+extern Il2CppMethod* g_GetMaxArmor;
+extern Il2CppMethod* g_SetArmor;
+
+static void HookedPropChange(void* thisPtr, void* args) {
+    if (!g_OriginalPropChange) return;
+    g_OriginalPropChange(thisPtr, args);
+
+    if (!g_MaxDefense) return;
+
+    // Check if this is the local player by comparing ObjectID with MainCtrl
+    __try {
+        int objectID = *(int*)((char*)thisPtr + 0x20); // ObjectID offset
+        int mainCtrl = 0;
+        if (g_MainCtrlField && il2cpp_field_static_get_value)
+            il2cpp_field_static_get_value(g_MainCtrlField, &mainCtrl);
+        if (mainCtrl == 0 || objectID != mainCtrl) return;
+
+        auto playerProp = *(Il2CppObject**)((char*)thisPtr + OFFSET_PLAYERPROP);
+        if (!playerProp || !il2cpp_runtime_invoke) return;
+
+        if (g_GetMaxHP && g_SetHP) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxHP, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                void* a[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetHP, playerProp, a, nullptr);
+            }
+        }
+        if (g_GetMaxShield && g_SetShield) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxShield, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                void* a[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetShield, playerProp, a, nullptr);
+            }
+        }
+        if (g_GetMaxArmor && g_SetArmor) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxArmor, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                void* a[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetArmor, playerProp, a, nullptr);
+            }
+        }
+        static bool logged = false;
+        if (!logged) { ModLog("[GFR Mod] PropChange HOOK: restored HP/Shield/Armor for player %d\n", objectID); logged = true; }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 static int TryHook(const char* name, void* target, void* detour, void** original) {
     if (!target) {
         ModLog("[GFR Mod] Hook %s: target is NULL, skipping\n", name);
@@ -118,6 +176,17 @@ bool InstallHooks() {
     // No cooldown
     hookCount += TryHook("SkillCDIsZero", g_SkillCDIsZeroAddr, (void*)HookedSkillCDIsZero, (void**)&g_OriginalSkillCDIsZero);
 
+    // PropChange (catch-all godmode: restore HP/Shield/Armor after any property update)
+    hookCount += TryHook("PropChange", g_PropChangeAddr, (void*)HookedPropChange, (void**)&g_OriginalPropChange);
+
+    // No recoil / no spread
+    hookCount += TryHook("CameraCtrl.Recoil", g_CameraCtrlRecoilAddr, (void*)HookedCameraCtrlRecoil, (void**)&g_OriginalCameraCtrlRecoil);
+    hookCount += TryHook("Sight_logic.Recoil", g_SightLogicRecoilAddr, (void*)HookedSightLogicRecoil, (void**)&g_OriginalSightLogicRecoil);
+    hookCount += TryHook("Sight_logic.BulletRecoil", g_SightLogicBulletRecoilAddr, (void*)HookedSightLogicBulletRecoil, (void**)&g_OriginalSightLogicBulletRecoil);
+    hookCount += TryHook("WeaponMotionCtrl.ApplyRecoil", g_WeaponMotionCtrlApplyRecoilAddr, (void*)HookedWeaponMotionCtrlApplyRecoil, (void**)&g_OriginalWeaponMotionCtrlApplyRecoil);
+    hookCount += TryHook("Sight_logic.GetCurDis", g_GetCurDisAddr, (void*)HookedGetCurDis, (void**)&g_OriginalGetCurDis);
+    hookCount += TryHook("Sight_logic.GetCurBulletTraceRadius", g_GetCurBulletTraceRadiusAddr, (void*)HookedGetCurBulletTraceRadius, (void**)&g_OriginalGetCurBulletTraceRadius);
+
     MH_STATUS enableSt = MH_EnableHook(MH_ALL_HOOKS);
     if (enableSt != MH_OK) {
         ModLog("[GFR Mod] WARNING: MH_EnableHook returned %d\n", (int)enableSt);
@@ -148,6 +217,13 @@ void RemoveHooks() {
     if (g_SetShieldAddr) MH_RemoveHook(g_SetShieldAddr);
     if (g_SetArmorAddr) MH_RemoveHook(g_SetArmorAddr);
     if (g_SkillCDIsZeroAddr) MH_RemoveHook(g_SkillCDIsZeroAddr);
+    if (g_PropChangeAddr) MH_RemoveHook(g_PropChangeAddr);
+    if (g_CameraCtrlRecoilAddr) MH_RemoveHook(g_CameraCtrlRecoilAddr);
+    if (g_SightLogicRecoilAddr) MH_RemoveHook(g_SightLogicRecoilAddr);
+    if (g_SightLogicBulletRecoilAddr) MH_RemoveHook(g_SightLogicBulletRecoilAddr);
+    if (g_WeaponMotionCtrlApplyRecoilAddr) MH_RemoveHook(g_WeaponMotionCtrlApplyRecoilAddr);
+    if (g_GetCurDisAddr) MH_RemoveHook(g_GetCurDisAddr);
+    if (g_GetCurBulletTraceRadiusAddr) MH_RemoveHook(g_GetCurBulletTraceRadiusAddr);
 
     Sleep(50);
     MH_Uninitialize();

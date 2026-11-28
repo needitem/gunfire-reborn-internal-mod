@@ -135,6 +135,7 @@ extern void* g_SetHPAddr;
 extern void* g_SetShieldAddr;
 extern void* g_SetArmorAddr;
 extern void* g_SkillCDIsZeroAddr;
+extern void* g_PropChangeAddr;
 
 // Game functions
 bool InitGame();
@@ -155,3 +156,5 @@ void TickGodmode(Il2CppObject* localPlayer);
 // GMStateManager cheats
 void ApplyNoCostBullet(bool enable);
 void ApplyNocd(bool enable);
+// CoolDownManager direct clear
+void ApplyClearCooldowns();

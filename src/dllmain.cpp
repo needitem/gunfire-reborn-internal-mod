@@ -167,9 +167,10 @@ void MainThread(HMODULE hModule) {
                 ApplyNoCostBullet(true);
             }
 
-            // No cooldown: use GMStateManager.SetNocd(true)
+            // No cooldown: set GMState flag + directly clear all cooldowns
             if (g_NoCooldown) {
                 ApplyNocd(true);
+                ApplyClearCooldowns();
             }
 
             // Update aimbot target

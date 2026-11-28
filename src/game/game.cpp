@@ -89,17 +89,20 @@ void* g_SetHPAddr = nullptr;
 void* g_SetShieldAddr = nullptr;
 void* g_SetArmorAddr = nullptr;
 void* g_SkillCDIsZeroAddr = nullptr;
+void* g_PropChangeAddr = nullptr;
 
-// Godmode methods (file-scope, used only by TickGodmode)
-static Il2CppMethod* g_GetMaxHP = nullptr;
-static Il2CppMethod* g_SetHP = nullptr;
-static Il2CppMethod* g_GetMaxShield = nullptr;
-static Il2CppMethod* g_SetShield = nullptr;
-static Il2CppMethod* g_GetMaxArmor = nullptr;
-static Il2CppMethod* g_SetArmor = nullptr;
+// Godmode methods (used by TickGodmode and PropChange hook)
+Il2CppMethod* g_GetMaxHP = nullptr;
+Il2CppMethod* g_SetHP = nullptr;
+Il2CppMethod* g_GetMaxShield = nullptr;
+Il2CppMethod* g_SetShield = nullptr;
+Il2CppMethod* g_GetMaxArmor = nullptr;
+Il2CppMethod* g_SetArmor = nullptr;
 static Il2CppMethod* g_SetNoCostBulletMethod = nullptr;
 static Il2CppMethod* g_SetNocdMethod = nullptr;
 static Il2CppMethod* g_SetInvincible = nullptr;
+static Il2CppMethod* g_CoolDownClearAll = nullptr;
+static Il2CppMethod* g_CoolDownGetInstance = nullptr;
 static Il2CppClass* g_NewPlayerObject = nullptr;
 static Il2CppMethod* g_SetDebugStatus = nullptr;
 static Il2CppMethod* g_GetDebugStatus = nullptr;
@@ -303,6 +306,40 @@ bool InitGame() {
 
     if (g_OCBodyPart) {
         g_GetWeakTrans = il2cpp_class_get_method_from_name(g_OCBodyPart, "GetWeakTrans", 1);
+        if (!g_GetWeakTrans && il2cpp_class_get_methods && il2cpp_method_get_name && il2cpp_method_get_param_count) {
+            ModLog("[GFR Mod] GetWeakTrans: class_get_method_from_name failed, enumerating methods...\n");
+            void* miter = nullptr;
+            void* method;
+            while ((method = il2cpp_class_get_methods(g_OCBodyPart, &miter)) != nullptr) {
+                const char* mname = il2cpp_method_get_name(method);
+                if (mname && strcmp(mname, "GetWeakTrans") == 0) {
+                    int pc = il2cpp_method_get_param_count(method);
+                    ModLog("[GFR Mod] Found OCBodyPart.GetWeakTrans with %d params\n", pc);
+                    if (pc == 1) {
+                        g_GetWeakTrans = (Il2CppMethod*)method;
+                        break;
+                    }
+                }
+            }
+            if (!g_GetWeakTrans) {
+                Il2CppClass* parent = il2cpp_class_get_parent ? il2cpp_class_get_parent(g_OCBodyPart) : nullptr;
+                while (parent && !g_GetWeakTrans) {
+                    const char* pname = il2cpp_class_get_name ? il2cpp_class_get_name(parent) : "?";
+                    ModLog("[GFR Mod] Searching parent class: %s\n", pname);
+                    miter = nullptr;
+                    while ((method = il2cpp_class_get_methods(parent, &miter)) != nullptr) {
+                        const char* mname = il2cpp_method_get_name(method);
+                        if (mname && strcmp(mname, "GetWeakTrans") == 0 && il2cpp_method_get_param_count(method) == 1) {
+                            g_GetWeakTrans = (Il2CppMethod*)method;
+                            ModLog("[GFR Mod] Found GetWeakTrans on parent %s\n", pname);
+                            break;
+                        }
+                    }
+                    parent = il2cpp_class_get_parent(parent);
+                }
+            }
+        }
+        ModLog("[GFR Mod] GetWeakTrans final: %p\n", (void*)g_GetWeakTrans);
     }
 
     if (Transform) {
@@ -347,6 +384,19 @@ bool InitGame() {
     // No cooldown: hook SkillCDIsZero to always return true
     g_SkillCDIsZeroAddr = ResolveMethodPtr(imgCSharp, "", "CoolDownManager", "SkillCDIsZero", 1);
     ModLog("[GFR Mod] NoCooldown: SkillCDIsZero=%p\n", g_SkillCDIsZeroAddr);
+
+    // PropChange hook (large method, hookable - catches all server property changes)
+    g_PropChangeAddr = ResolveMethodPtr(imgCSharp, "", "NewPlayerObject", "PropChange", 1);
+    ModLog("[GFR Mod] PropChange=%p\n", g_PropChangeAddr);
+
+    // CoolDownManager: resolve ClearAll and singleton getter for direct cooldown clearing
+    auto cdmClass = il2cpp_class_from_name(imgCSharp, "", "CoolDownManager");
+    if (cdmClass) {
+        g_CoolDownGetInstance = il2cpp_class_get_method_from_name(cdmClass, "get_Get", 0);
+        g_CoolDownClearAll = il2cpp_class_get_method_from_name(cdmClass, "ClearAll", 0);
+        ModLog("[GFR Mod] CoolDownManager: getInstance=%p ClearAll=%p\n",
+            (void*)g_CoolDownGetInstance, (void*)g_CoolDownClearAll);
+    }
 
     // Unity engine function pointers (direct call, not runtime_invoke)
     g_GetPositionInjected = (GetPositionInjected_t)ResolveMethodPtr(imgCore, "UnityEngine", "Transform", "get_position_Injected", 1);
@@ -407,6 +457,17 @@ bool InitGame() {
         g_DebugAllFlags = 0xF;
         ModLog("[GFR Mod] DebugState: using fallback bit flags 1,2,4,8\n");
     }
+
+    // No recoil: resolve recoil methods
+    g_CameraCtrlRecoilAddr = ResolveMethodPtr(imgCSharp, "", "CameraCtrl", "Recoil", 0);
+    g_SightLogicRecoilAddr = ResolveMethodPtr(imgCSharp, "", "Sight_logic", "Recoil", 0);
+    g_SightLogicBulletRecoilAddr = ResolveMethodPtr(imgCSharp, "", "Sight_logic", "BulletRecoil", 0);
+    g_WeaponMotionCtrlApplyRecoilAddr = ResolveMethodPtr(imgCSharp, "", "WeaponMotionCtrl", "ApplyRecoil", 0);
+    g_GetCurDisAddr = ResolveMethodPtr(imgCSharp, "", "Sight_logic", "GetCurDis", 0);
+    g_GetCurBulletTraceRadiusAddr = ResolveMethodPtr(imgCSharp, "", "Sight_logic", "GetCurBulletTraceRadius", 0);
+    ModLog("[GFR Mod] NoRecoil: CamRecoil=%p SightRecoil=%p BulletRecoil=%p MotionRecoil=%p CurDis=%p BulletTrace=%p\n",
+        g_CameraCtrlRecoilAddr, g_SightLogicRecoilAddr, g_SightLogicBulletRecoilAddr,
+        g_WeaponMotionCtrlApplyRecoilAddr, g_GetCurDisAddr, g_GetCurBulletTraceRadiusAddr);
 
     // Aimbot: resolve EnableCtrl/Enable on SkillBolt.RayCastCartoon
     g_EnableCtrlAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "RayCastCartoon", "EnableCtrl", 16);
@@ -645,7 +706,7 @@ void TickGodmode(Il2CppObject* localPlayer) {
             }
         }
 
-        // Backup: freeze HP/Shield/Armor at max
+        // Freeze HP/Shield/Armor at max every tick
         if (g_GetMaxHP && g_SetHP) {
             auto maxObj = il2cpp_runtime_invoke(g_GetMaxHP, playerProp, nullptr, nullptr);
             if (maxObj) {
@@ -656,19 +717,27 @@ void TickGodmode(Il2CppObject* localPlayer) {
             }
         }
         if (g_GetMaxShield && g_SetShield) {
-            auto maxObj = il2cpp_runtime_invoke(g_GetMaxShield, playerProp, nullptr, nullptr);
-            if (maxObj) {
+            void* exc = nullptr;
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxShield, playerProp, nullptr, (void**)&exc);
+            if (maxObj && !exc) {
                 int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                if (!godDbg) ModLog("[GFR Mod] Godmode: ShieldMax=%lld\n", maxVal);
                 void* args[] = { &maxVal };
                 il2cpp_runtime_invoke(g_SetShield, playerProp, args, nullptr);
+            } else if (!godDbg) {
+                ModLog("[GFR Mod] Godmode: ShieldMax failed result=%p exc=%p\n", maxObj, exc);
             }
         }
         if (g_GetMaxArmor && g_SetArmor) {
-            auto maxObj = il2cpp_runtime_invoke(g_GetMaxArmor, playerProp, nullptr, nullptr);
-            if (maxObj) {
+            void* exc = nullptr;
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxArmor, playerProp, nullptr, (void**)&exc);
+            if (maxObj && !exc) {
                 int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                if (!godDbg) ModLog("[GFR Mod] Godmode: ArmorMax=%lld\n", maxVal);
                 void* args[] = { &maxVal };
                 il2cpp_runtime_invoke(g_SetArmor, playerProp, args, nullptr);
+            } else if (!godDbg) {
+                ModLog("[GFR Mod] Godmode: ArmorMax failed result=%p exc=%p\n", maxObj, exc);
             }
         }
     } __except(EXCEPTION_EXECUTE_HANDLER) {
@@ -696,5 +765,17 @@ void ApplyNocd(bool enable) {
         il2cpp_runtime_invoke(g_SetNocdMethod, nullptr, args, nullptr);
         static bool logged = false;
         if (!logged) { ModLog("[GFR Mod] SetNocd(%d)\n", enable ? 1 : 0); logged = true; }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+void ApplyClearCooldowns() {
+    if (!g_CoolDownGetInstance || !g_CoolDownClearAll) return;
+    __try {
+        auto instance = il2cpp_runtime_invoke(g_CoolDownGetInstance, nullptr, nullptr, nullptr);
+        if (instance) {
+            il2cpp_runtime_invoke(g_CoolDownClearAll, instance, nullptr, nullptr);
+            static bool logged = false;
+            if (!logged) { ModLog("[GFR Mod] CoolDownManager.ClearAll() OK\n"); logged = true; }
+        }
     } __except(EXCEPTION_EXECUTE_HANDLER) {}
 }
