@@ -22,7 +22,6 @@ void RenderMenu() {
     if (g_FastBullet) {
         ImGui::SliderFloat("Bullet Speed", &g_BulletSpeedMultiplier, 1.0f, 200.0f);
     }
-    ImGui::Checkbox("Weakness Hit [F10]", &g_WeaknessHack);
 
     ImGui::Separator();
     ImGui::Text("=== Weapon Feel ===");
@@ -37,7 +36,6 @@ void RenderMenu() {
     ImGui::Text("=== Resources ===");
     ImGui::Checkbox("Infinite Ammo [F2]", &g_InfiniteAmmo);
     ImGui::Checkbox("No Cooldown [F11]", &g_NoCooldown);
-    ImGui::Checkbox("Infinite Grenades [F12]", &g_InfiniteGrenades);
 
     ImGui::Separator();
     ImGui::Text("=== Movement ===");
@@ -58,6 +56,7 @@ void RenderMenu() {
     ImGui::Separator();
     ImGui::Text("=== Other ===");
     ImGui::Text("Mouse Wheel = Auto Pickup");
+    ImGui::Text("F9 = Dump metadata");
     ImGui::Text("END = Exit Mod");
 
     ImGui::End();

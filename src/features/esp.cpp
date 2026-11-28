@@ -1,5 +1,6 @@
 #include "esp.h"
 #include "settings.h"
+#include "../core/log.h"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -85,7 +86,7 @@ void ResolveFightTypesFromGame() {
     Il2CppImage* imgCSharp = FindImage("Assembly-CSharp");
     if (!imgCSharp || !il2cpp_class_from_name) {
         if (!g_FightTypeRuntime.fallbackLogged) {
-            printf("[GFR Mod] FightType resolver: Assembly-CSharp not ready, dynamic mapping deferred\n");
+            ModLog("[GFR Mod] FightType resolver: Assembly-CSharp not ready, dynamic mapping deferred\n");
             g_FightTypeRuntime.fallbackLogged = true;
         }
         return;
@@ -105,7 +106,7 @@ void ResolveFightTypesFromGame() {
     }
     if (!fightTypeClass) {
         if (!g_FightTypeRuntime.fallbackLogged) {
-            printf("[GFR Mod] FightType resolver: enum class not found, dynamic mapping deferred\n");
+            ModLog("[GFR Mod] FightType resolver: enum class not found, dynamic mapping deferred\n");
             g_FightTypeRuntime.fallbackLogged = true;
         }
         return;
@@ -114,7 +115,7 @@ void ResolveFightTypesFromGame() {
     if (il2cpp_class_get_namespace && il2cpp_class_get_name) {
         const char* ns = il2cpp_class_get_namespace(fightTypeClass);
         const char* cn = il2cpp_class_get_name(fightTypeClass);
-        printf("[GFR Mod] FightType resolver: using class %s.%s\n",
+        ModLog("[GFR Mod] FightType resolver: using class %s.%s\n",
             (ns && ns[0]) ? ns : "<global>", cn ? cn : "<unknown>");
     }
 
@@ -129,7 +130,7 @@ void ResolveFightTypesFromGame() {
         resolvedCount++;
         g_FightTypeRuntime.npcEvent = npcEventValue;
         g_FightTypeRuntime.hasNpcEvent = true;
-        printf("[GFR Mod] FightType NWARRIOR_NPC_EVENT = 0x%08X (%d)\n", npcEventValue, npcEventValue);
+        ModLog("[GFR Mod] FightType NWARRIOR_NPC_EVENT = 0x%08X (%d)\n", npcEventValue, npcEventValue);
     }
 
     const std::array<const char*, 12> rewardNames = {
@@ -151,7 +152,7 @@ void ResolveFightTypesFromGame() {
         if (TryReadFightTypeField(fightTypeClass, rewardNames[i], &value)) {
             resolvedCount++;
             g_FightTypeRuntime.rewardTypes.push_back(value);
-            printf("[GFR Mod] FightType %s = 0x%08X (%d)\n", rewardNames[i], value, value);
+            ModLog("[GFR Mod] FightType %s = 0x%08X (%d)\n", rewardNames[i], value, value);
         }
     }
 
@@ -174,17 +175,17 @@ void ResolveFightTypesFromGame() {
         if (TryReadFightTypeField(fightTypeClass, serviceNpcNames[i], &value)) {
             resolvedCount++;
             g_FightTypeRuntime.serviceNpcTypes.push_back(value);
-            printf("[GFR Mod] FightType %s = 0x%08X (%d)\n", serviceNpcNames[i], value, value);
+            ModLog("[GFR Mod] FightType %s = 0x%08X (%d)\n", serviceNpcNames[i], value, value);
         }
     }
 
     g_FightTypeRuntime.resolvedFromGame = (resolvedCount > 0);
     if (g_FightTypeRuntime.resolvedFromGame) {
         g_FightTypeRuntime.fallbackLogged = false;
-        printf("[GFR Mod] FightType resolver: loaded %d enum values from game metadata\n", resolvedCount);
+        ModLog("[GFR Mod] FightType resolver: loaded %d enum values from game metadata\n", resolvedCount);
     } else {
         if (!g_FightTypeRuntime.fallbackLogged) {
-            printf("[GFR Mod] FightType resolver: no enum values loaded, dynamic mapping unavailable\n");
+            ModLog("[GFR Mod] FightType resolver: no enum values loaded, dynamic mapping unavailable\n");
             g_FightTypeRuntime.fallbackLogged = true;
         }
     }
@@ -452,7 +453,7 @@ void UpdateESPObjects() {
         auto playerObj = *(Il2CppObject**)(entryBase + 0x10);
         if (!playerObj) continue;
         
-        auto playerTrans = *(Il2CppObject**)((char*)playerObj + OFFSET_GAMETRANS);
+        auto playerTrans = *(Il2CppObject**)((char*)playerObj + g_Off.gameTrans);
         if (playerTrans) {
             g_GetPositionInjected(playerTrans, &playerPos);
         }
@@ -467,8 +468,8 @@ void UpdateESPObjects() {
         auto playerObj = *(Il2CppObject**)(entryBase + 0x10);
         if (!playerObj) continue;
         
-        int fightType = *(int*)((char*)playerObj + OFFSET_FIGHTTYPE);
-        int sid = *(int*)((char*)playerObj + OFFSET_SID);
+        int fightType = *(int*)((char*)playerObj + g_Off.fightType);
+        int sid = *(int*)((char*)playerObj + g_Off.sid);
         
         bool isSecretWall = IsSecretWallSid(sid, fightType);
         bool isSecretPortal = IsSecretPortalSid(sid, fightType);
@@ -478,7 +479,7 @@ void UpdateESPObjects() {
 
         if (!isSecretWall && !isSecretPortal && !isTreasureBox && !isEventBox && !isGenericNpc) continue;
 
-        auto gameTrans = *(Il2CppObject**)((char*)playerObj + OFFSET_GAMETRANS);
+        auto gameTrans = *(Il2CppObject**)((char*)playerObj + g_Off.gameTrans);
         if (!gameTrans) continue;
 
         Vector3 pos;

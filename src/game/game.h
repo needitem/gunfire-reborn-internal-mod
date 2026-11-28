@@ -2,68 +2,26 @@
 #include <cstdint>
 #include "../il2cpp/il2cpp.h"
 
-// Vector3 structure
 struct Vector3 {
     float x, y, z;
 };
 
-// Matrix4x4 structure
 struct Matrix4x4 {
     float m[16];
 };
 
-// Offsets
-constexpr size_t OFFSET_PLAYERCOM = 0x128;
-constexpr size_t OFFSET_CURWEAPONASSLOT = 0x68;
-constexpr size_t OFFSET_FSTASOBJ = 0x50;
-constexpr size_t OFFSET_RELOADCOM = 0x10;
-constexpr size_t OFFSET_ITEMPROP = 0x18;
-constexpr size_t OFFSET_PLAYERPROP = 0x48;
-constexpr size_t OFFSET_BODYPARTCOM = 0x160;
-constexpr size_t OFFSET_GAMETRANS = 0x88;
-constexpr size_t OFFSET_DROPOPCOM = 0xd0;
-constexpr size_t OFFSET_SID = 0x24;
-constexpr size_t OFFSET_FIGHTTYPE = 0x7c;
+// NewPlayerObject field offsets. Defaults are from an old build; InitGame re-reads them from metadata.
+struct GameOffsets {
+    int objectId = 0x20;
+    int sid = 0x24;
+    int playerProp = 0x48;
+    int fightType = 0x7c;
+    int gameTrans = 0x88;
+    int dropOpCom = 0xd0;
+    int bodyPartCom = 0x160;
+};
+extern GameOffsets g_Off;
 
-// All methods are resolved at runtime via IL2CPP API (no hardcoded RVAs)
-
-// FightType values
-constexpr int FIGHTTYPE_OBSTACLE_NORMAL = 0x10000021;
-constexpr int FIGHTTYPE_NPC_ITEMBOX = 0x02000001;
-constexpr int FIGHTTYPE_NPC_TRANSFER = 0x02000002;
-constexpr int FIGHTTYPE_NPC_SHOP = 0x02000003;
-constexpr int FIGHTTYPE_NPC_PASSBOX = 0x02000004;
-constexpr int FIGHTTYPE_NPC_GOLDENCUP = 0x02000005;
-constexpr int FIGHTTYPE_NPC_LOCKEDBOX = 0x02000006;
-constexpr int FIGHTTYPE_NPC_SMITH = 0x02000007;
-constexpr int FIGHTTYPE_NPC_MAGICBOX = 0x02000008;
-constexpr int FIGHTTYPE_NPC_EVENT = 0x02000009;
-constexpr int FIGHTTYPE_NPC_CAMPFIRE = 0x0200000A;
-constexpr int FIGHTTYPE_NPC_INITBOX = 0x0200000B;
-constexpr int FIGHTTYPE_NPC_ELEVATOR = 0x0200000C;
-constexpr int FIGHTTYPE_NPC_CAR = 0x0200000D;
-constexpr int FIGHTTYPE_NPC_CANNON = 0x0200000E;
-constexpr int FIGHTTYPE_NPC_REFRESH = 0x0200000F;
-constexpr int FIGHTTYPE_NPC_ROOMCHALLENGE = 0x02000010;
-constexpr int FIGHTTYPE_NPC_BENEDICTION = 0x02000011;
-constexpr int FIGHTTYPE_NPC_GSCASHSHOP = 0x02000012;
-constexpr int FIGHTTYPE_NPC_TRANSFERPOS = 0x02000013;
-constexpr int FIGHTTYPE_NPC_LIMITGOLDENCUP = 0x02000014;
-constexpr int FIGHTTYPE_NPC_CONNECTTRANSFER = 0x02000015;
-constexpr int FIGHTTYPE_NPC_RAREGOLDENCUP = 0x02000016;
-constexpr int FIGHTTYPE_NPC_RELIC = 0x02000017;
-constexpr int FIGHTTYPE_NPC_WEAPONSTORE = 0x02000018;
-constexpr int FIGHTTYPE_NPC_TASKNPC = 0x02000019;
-constexpr int FIGHTTYPE_NPC_EXCHANGEGOLDENCUP = 0x0200001A;
-constexpr int FIGHTTYPE_NPC_HOOKROPE = 0x0200001B;
-constexpr int FIGHTTYPE_NPC_PETSHOP = 0x0200001C;
-constexpr int FIGHTTYPE_NPC_RELICROLLBOX = 0x0200001D;
-constexpr int FIGHTTYPE_NPC_RELICLOTTERY = 0x0200001E;
-constexpr int FIGHTTYPE_NPC_WANDSHOP = 0x0200001F;
-constexpr int FIGHTTYPE_NPC_DICESHOP = 0x02000020;
-constexpr int FIGHTTYPE_NPC_S7SHOP = 0x02000021;
-// Legacy alias kept for compatibility with existing code.
-constexpr int FIGHTTYPE_NPC_TREASUREBOX = FIGHTTYPE_NPC_ROOMCHALLENGE;
 constexpr int SID_SECRET_WALL = 1015;
 constexpr int SID_SECRET_WALL_2 = 1016;
 constexpr int SID_SECRET_WALL_3 = 1026;
@@ -73,91 +31,36 @@ constexpr int SID_SECRET_PORTAL = 1017;
 constexpr int SID_SECRET_PORTAL_2 = 1019;
 constexpr int SID_SECRET_PORTAL_3 = 1057;
 
-// Function pointer types
 typedef void (*GetPositionInjected_t)(void* transform, Vector3* ret);
 typedef void (*SetPositionInjected_t)(void* transform, Vector3* value);
 typedef void (*GetMatrix_t)(void* camera, Matrix4x4* ret);
 typedef void* (*GetMainCameraComDirect_t)();
-typedef int (*GetWarCash_t)(void* playerProp);
-typedef void (*SetWarCash_t)(void* playerProp, int value);
-typedef void* (*GetPlayerProp_t)(int pid);
 
-// Cached methods
-extern Il2CppMethod* g_GetMonsters;
-extern Il2CppMethod* g_GetPlayer;
-extern Il2CppMethod* g_GetMaxBullet;
-extern Il2CppMethod* g_GetCurBullet;
-extern Il2CppMethod* g_SetCurBullet;
-extern Il2CppMethod* g_SetClientCurBullet;
-extern Il2CppMethod* g_GetMaxPFBullet;
-extern Il2CppMethod* g_GetCurPFBullet;
-extern Il2CppMethod* g_SetCurPFBullet;
-extern Il2CppMethod* g_GetSpeed;
-extern Il2CppMethod* g_SetSpeed;
-extern Il2CppMethod* g_GetJumpHeight;
-extern Il2CppMethod* g_SetJumpHeight;
-extern Il2CppMethod* g_OneGPU;
-extern Il2CppMethod* g_StartGPU;
-extern Il2CppMethod* g_GetWeakTrans;
-extern Il2CppMethod* g_GetPosition;
-extern Il2CppMethod* g_GetTransform;
-extern Il2CppMethod* g_GetForward;
-extern Il2CppMethod* g_GetMainCameraCom;
-extern Il2CppMethod* g_ListGetCount;
-extern Il2CppMethod* g_ListGetItem;
-extern Il2CppMethod* g_SetNoCostBullet;
-
-// Cached classes/fields
-extern Il2CppClass* g_NewPlayerManager;
-extern Il2CppClass* g_NewItemProp;
-extern Il2CppClass* g_PlayerProp;
-extern Il2CppClass* g_DropManager;
-extern Il2CppClass* g_OCBodyPart;
-extern Il2CppClass* g_GMStateManager;
+extern Il2CppImage* g_ImgCSharp;
+extern Il2CppImage* g_ImgCore;
 extern void* g_MainCtrlField;
 extern void* g_PlayerDictField;
-
-// Direct function pointers
 extern GetPositionInjected_t g_GetPositionInjected;
 extern SetPositionInjected_t g_SetPositionInjected;
 extern GetMatrix_t g_GetWorldToCameraMatrix;
 extern GetMatrix_t g_GetProjectionMatrix;
 extern GetMainCameraComDirect_t g_GetMainCameraComDirect;
-extern GetWarCash_t g_GetWarCash;
-extern SetWarCash_t g_SetWarCash;
-extern GetPlayerProp_t g_GetPlayerPropFunc;
 
-// Hook target addresses (resolved at runtime)
-extern void* g_EnableCtrlAddr;
-extern void* g_EnableAddr;
-extern void* g_IsIgnoredamageAddr;
-extern void* g_SetHPAddr;
-extern void* g_SetShieldAddr;
-extern void* g_SetArmorAddr;
-extern void* g_SkillCDIsZeroAddr;
-extern void* g_PropChangeAddr;
-extern void* g_GetSkillReadyAddr;
-extern void* g_HeroShiftReadyAddr;
-extern void* g_HeroSkillReadyAddr;
-
-// Game functions
 bool InitGame();
+
+int GetMainCtrlId();
 Il2CppObject* GetLocalPlayer();
-Il2CppObject* GetCurrentWeaponItemProp(Il2CppObject* localPlayer);
-void RefillAmmo(Il2CppObject* itemProp);
+Il2CppObject* GetPlayerProp(void* playerObject);
+bool IsLocalPlayer(void* playerObject);
+Il2CppObject* GetMonsters();
+
+bool GetCameraRay(Vector3& pos, Vector3& forward);
+bool GetTransformPosition(void* transform, Vector3& out);
+
 void SetPlayerSpeed(Il2CppObject* localPlayer, int speed);
 int GetPlayerSpeed(Il2CppObject* localPlayer);
 void SetJumpHeight(Il2CppObject* localPlayer, float height);
 float GetJumpHeight(Il2CppObject* localPlayer);
 void AutoPickup();
 
-// Weakness targeting
-void* GetBestWeaknessTrans(void* bodyPartCom);
-
-// Godmode via SetInvincible + HP freeze
-void TickGodmode(Il2CppObject* localPlayer);
-// GMStateManager cheats
-void ApplyNoCostBullet(bool enable);
-void ApplyNocd(bool enable);
-// CoolDownManager direct clear
-void ApplyClearCooldowns();
+void DumpAllMetadata();

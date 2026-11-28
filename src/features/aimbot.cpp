@@ -1,335 +1,199 @@
-#define _USE_MATH_DEFINES
-#include <cmath>
-#include <cstdio>
-#include <cstdint>
-#include "aimbot.h"
+#include "features.h"
 #include "settings.h"
-
-CachedTarget g_CachedTarget = {0, 0, 0, false};
-
-EnableCtrl_t g_OriginalEnableCtrl = nullptr;
-Enable_t g_OriginalEnable = nullptr;
-ThrowEnableCtrl_t g_OriginalThrowEnableCtrl = nullptr;
-ParabolaEnableCtrl_t g_OriginalParabolaEnableCtrl = nullptr;
-
-void* g_EnableCtrlAddr = nullptr;
-void* g_EnableAddr = nullptr;
-void* g_ThrowEnableCtrlAddr = nullptr;
-void* g_ParabolaEnableCtrlAddr = nullptr;
+#include "../core/log.h"
+#include "../hooks/hooks.h"
+#include <cmath>
 
 namespace {
-Il2CppMethod* g_PhysicsLinecast2 = nullptr;
-bool g_PhysicsLinecastResolved = false;
+constexpr float kMaxAimAngleDeg = 60.0f;
+constexpr int kMaxMonstersScanned = 15;
 
-void ResolvePhysicsLinecast() {
-    if (g_PhysicsLinecastResolved) return;
-    g_PhysicsLinecastResolved = true;
+struct Target {
+    Vector3 pos;
+    bool valid;
+};
+Target s_target = {};
 
-    if (!il2cpp_class_from_name || !il2cpp_class_get_method_from_name) return;
+// Why the last scan did or did not produce a target.
+struct ScanStats {
+    int monsters, noBodyPart, noWeakPoint, outOfFov, occluded;
+    bool hasTarget;
+};
+ScanStats s_stats = {};
+volatile LONG s_redirects = 0;
+volatile LONG s_misses = 0;
 
-    Il2CppImage* imgPhysics = FindImage("UnityEngine.PhysicsModule");
-    if (!imgPhysics) return;
+// OCBodyPart transform fields, best aim point first.
+struct WeakField {
+    const char* name;
+    int offset;
+};
+WeakField s_weakFields[] = {
+    { "headWeak", 0x50 },
+    { "selfWeak", 0x40 },
+    { "effectWeak", 0x48 },
+    { "headCenter", 0x60 },
+};
 
-    Il2CppClass* physicsClass = il2cpp_class_from_name(imgPhysics, "UnityEngine", "Physics");
-    if (!physicsClass) return;
+Il2CppMethod* s_ListGetCount = nullptr;
+Il2CppMethod* s_ListGetItem = nullptr;
+Il2CppMethod* s_Linecast = nullptr;
 
-    // Use the unambiguous overload: Physics.Linecast(Vector3 start, Vector3 end)
-    g_PhysicsLinecast2 = il2cpp_class_get_method_from_name(physicsClass, "Linecast", 2);
-    if (!g_PhysicsLinecast2) {
-        printf("[GFR Mod] Aimbot LOS: Physics.Linecast(start,end) not found\n");
-    }
+GameHook hkEnableCtrl{ "SkillBolt", "RayCastCartoon", "EnableCtrl", 16 };
+GameHook hkEnable{ "SkillBolt", "RayCastCartoon", "Enable", 14 };
+
+typedef void (*EnableCtrl_t)(void*, void*, Vector3*, Vector3*, Vector3*, int, float, float, int, void*, float, void*, float, float, float, int, int);
+typedef void (*Enable_t)(void*, void*, Vector3*, Vector3*, Vector3*, int, float, float, int, void*, float, void*, float, float, float);
+
+void SetTarget(const Vector3* pos) {
+    AcquireSRWLockExclusive(&g_TargetLock);
+    s_target.valid = pos != nullptr;
+    if (pos) s_target.pos = *pos;
+    ReleaseSRWLockExclusive(&g_TargetLock);
 }
 
-bool IsTargetOccluded(const Vector3& from, const Vector3& target) {
-    ResolvePhysicsLinecast();
-    if (!g_PhysicsLinecast2 || !il2cpp_runtime_invoke || !il2cpp_object_unbox) {
-        // Fail-open: if LOS API is unavailable, keep previous behavior.
-        return false;
-    }
-
-    Vector3 delta = {
-        target.x - from.x,
-        target.y - from.y,
-        target.z - from.z
-    };
-    float dist = sqrtf(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
-    if (dist < 1.0f) return false;
-
-    // Pull endpoint slightly toward camera to avoid hitting target collider itself.
-    float invDist = 1.0f / dist;
-    Vector3 end = {
-        target.x - delta.x * invDist * 0.35f,
-        target.y - delta.y * invDist * 0.35f,
-        target.z - delta.z * invDist * 0.35f
-    };
-
-    void* args[] = { (void*)&from, (void*)&end };
-    void* exception = nullptr;
-    Il2CppObject* hitObj = il2cpp_runtime_invoke(g_PhysicsLinecast2, nullptr, args, &exception);
-    if (exception || !hitObj) {
-        return false;
-    }
-
-    __try {
-        uint8_t hit = *(uint8_t*)il2cpp_object_unbox(hitObj);
-        return hit != 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-} // namespace
-
-void UpdateCachedTarget(Vector3* aimStart, Vector3* aimEnd) {
-    if (!g_GetMonsters || !g_GetPosition) return;
-    
-    static int diagCount = 0;
-    __try {
-        auto monsters = il2cpp_runtime_invoke(g_GetMonsters, nullptr, nullptr, nullptr);
-        if (!monsters) {
-            if (diagCount < 3) { printf("[GFR Mod] Aimbot: GetMonsters returned NULL\n"); diagCount++; }
-            AcquireSRWLockExclusive(&g_TargetLock);
-            g_CachedTarget.valid = false;
-            ReleaseSRWLockExclusive(&g_TargetLock);
-            return;
-        }
-        
-        if (!g_ListGetCount) {
-            auto listClass = *(Il2CppClass**)monsters;
-            g_ListGetCount = il2cpp_class_get_method_from_name(listClass, "get_Count", 0);
-            g_ListGetItem = il2cpp_class_get_method_from_name(listClass, "get_Item", 1);
-        }
-        if (!g_ListGetCount || !g_ListGetItem) return;
-        
-        auto countObj = il2cpp_runtime_invoke(g_ListGetCount, monsters, nullptr, nullptr);
-        if (!countObj) return;
-        int count = *(int*)il2cpp_object_unbox(countObj);
-        if (diagCount < 5) { printf("[GFR Mod] Aimbot: monster count=%d\n", count); }
-
-        if (count == 0) {
-            AcquireSRWLockExclusive(&g_TargetLock);
-            g_CachedTarget.valid = false;
-            ReleaseSRWLockExclusive(&g_TargetLock);
-            return;
-        }
-        
-        if (count > 15) count = 15;
-        
-        Vector3 aimDir = {
-            aimEnd->x - aimStart->x,
-            aimEnd->y - aimStart->y,
-            aimEnd->z - aimStart->z
-        };
-        float aimLen = sqrtf(aimDir.x*aimDir.x + aimDir.y*aimDir.y + aimDir.z*aimDir.z);
-        if (aimLen > 0.001f) {
-            aimDir.x /= aimLen;
-            aimDir.y /= aimLen;
-            aimDir.z /= aimLen;
-        }
-        
-        Vector3 bestPos = {0, 0, 0};
-        float bestAngle = 999.0f;
-        bool found = false;
-        
-        for (int i = 0; i < count; i++) {
-            void* args[] = { &i };
-            auto monster = il2cpp_runtime_invoke(g_ListGetItem, monsters, args, nullptr);
-            if (!monster) continue;
-            
-            auto bodyPartCom = *(Il2CppObject**)((char*)monster + OFFSET_BODYPARTCOM);
-            if (!bodyPartCom) continue;
-            
-            // 우선순위: SpecialWeakness > Monster_Weakness
-            auto weakTrans = GetBestWeaknessTrans(bodyPartCom);
-            if (!weakTrans) continue;
-            static int weakLog = 0;
-            if (weakLog < 3) { weakLog++; printf("[GFR Mod] Aimbot: monster[%d] weakness trans=%p\n", i, weakTrans); }
-            
-            auto posObj = il2cpp_runtime_invoke(g_GetPosition, weakTrans, nullptr, nullptr);
-            if (!posObj) continue;
-            
-            auto pos = (Vector3*)il2cpp_object_unbox(posObj);
-            
-            Vector3 toMonster = {
-                pos->x - aimStart->x,
-                pos->y - aimStart->y,
-                pos->z - aimStart->z
-            };
-            float dist = sqrtf(toMonster.x*toMonster.x + toMonster.y*toMonster.y + toMonster.z*toMonster.z);
-            if (dist < 0.5f) continue;
-            
-            toMonster.x /= dist;
-            toMonster.y /= dist;
-            toMonster.z /= dist;
-            
-            float dot = aimDir.x*toMonster.x + aimDir.y*toMonster.y + aimDir.z*toMonster.z;
-            float angle = acosf(fmaxf(-1.0f, fminf(1.0f, dot))) * 57.2958f;
-            
-            if (angle < 60.0f && angle < bestAngle) {
-                if (IsTargetOccluded(*aimStart, *pos)) {
-                    continue;
-                }
-                bestAngle = angle;
-                bestPos = *pos;
-                found = true;
-            }
-        }
-        
-        if (diagCount < 5) { printf("[GFR Mod] Aimbot: found=%d bestAngle=%.1f\n", found ? 1 : 0, bestAngle); diagCount++; }
-
-        AcquireSRWLockExclusive(&g_TargetLock);
-        if (found) {
-            g_CachedTarget.x = bestPos.x;
-            g_CachedTarget.y = bestPos.y;
-            g_CachedTarget.z = bestPos.z;
-            g_CachedTarget.valid = true;
-        } else {
-            g_CachedTarget.valid = false;
-        }
-        ReleaseSRWLockExclusive(&g_TargetLock);
-        
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        static bool excLogged = false;
-        if (!excLogged) { printf("[GFR Mod] Aimbot: UpdateCachedTarget EXCEPTION\n"); excLogged = true; }
-        AcquireSRWLockExclusive(&g_TargetLock);
-        g_CachedTarget.valid = false;
-        ReleaseSRWLockExclusive(&g_TargetLock);
-    }
-}
-
-bool GetCachedTarget(Vector3* outPos) {
+bool GetTarget(Vector3& out) {
     if (g_ShuttingDown.load(std::memory_order_acquire)) return false;
-
     AcquireSRWLockShared(&g_TargetLock);
-    bool valid = g_CachedTarget.valid;
-    if (valid) {
-        outPos->x = g_CachedTarget.x;
-        outPos->y = g_CachedTarget.y;
-        outPos->z = g_CachedTarget.z;
-    }
+    bool valid = s_target.valid;
+    if (valid) out = s_target.pos;
     ReleaseSRWLockShared(&g_TargetLock);
     return valid;
 }
 
-void HookedEnableCtrl(void* thisPtr, void* skill, Vector3* start, Vector3* showstart, Vector3* end,
-    int pierce, float distance, float speed, int targettype, void* effect, float liveTime,
-    void* trailEffect, float effectLiveTime, float radius, float flyoverdis, int passid, int extCheck)
-{
-    static int callCount = 0;
-    callCount++;
-    if (callCount <= 10) {
-        printf("[GFR Mod] EnableCtrl HOOK FIRED #%d targettype=%d end={%.1f,%.1f,%.1f}\n",
-            callCount, targettype, end ? end->x : 0, end ? end->y : 0, end ? end->z : 0);
+void* FindWeakPoint(void* bodyPart) {
+    for (auto& f : s_weakFields) {
+        if (auto transform = *(void**)((char*)bodyPart + f.offset)) return transform;
     }
-
-    if (g_ShuttingDown.load(std::memory_order_acquire) || !g_HooksInstalled.load(std::memory_order_acquire)) {
-        if (g_OriginalEnableCtrl) {
-            g_OriginalEnableCtrl(thisPtr, skill, start, showstart, end, pierce, distance, speed,
-                targettype, effect, liveTime, trailEffect, effectLiveTime, radius, flyoverdis, passid, extCheck);
-        }
-        return;
-    }
-
-    if (g_SilentAimEnabled && end) {
-        Vector3 targetPos;
-        if (GetCachedTarget(&targetPos)) {
-            static int redirectCount = 0;
-            redirectCount++;
-            if (redirectCount <= 5) {
-                printf("[GFR Mod] EnableCtrl REDIRECT #%d: {%.1f,%.1f,%.1f} → {%.1f,%.1f,%.1f}\n",
-                    redirectCount, end->x, end->y, end->z, targetPos.x, targetPos.y, targetPos.z);
-            }
-            *end = targetPos;
-        } else {
-            static int missCount = 0;
-            missCount++;
-            if (missCount <= 3) printf("[GFR Mod] EnableCtrl: no target cached\n");
-        }
-    }
-
-    float finalSpeed = g_FastBullet ? speed * g_BulletSpeedMultiplier : speed;
-
-    g_OriginalEnableCtrl(thisPtr, skill, start, showstart, end, pierce, distance, finalSpeed,
-        targettype, effect, liveTime, trailEffect, effectLiveTime, radius, flyoverdis, passid, extCheck);
+    return nullptr;
 }
 
-void HookedEnable(void* thisPtr, void* skill, Vector3* start, Vector3* checkstart, Vector3* end,
-    int pierce, float distance, float speed, int targettype, void* effect, float liveTime,
-    void* traileffect, float effectlivetime, float radius, float flyoverdis)
-{
-    static int callCount = 0;
-    callCount++;
-    if (callCount <= 10) {
-        printf("[GFR Mod] Enable HOOK FIRED #%d targettype=%d end={%.1f,%.1f,%.1f}\n",
-            callCount, targettype, end ? end->x : 0, end ? end->y : 0, end ? end->z : 0);
-    }
+bool IsOccluded(Vector3 from, Vector3 target) {
+    if (!s_Linecast) return false;
 
-    if (g_ShuttingDown.load(std::memory_order_acquire) || !g_HooksInstalled.load(std::memory_order_acquire)) {
-        if (g_OriginalEnable) {
-            g_OriginalEnable(thisPtr, skill, start, checkstart, end, pierce, distance, speed,
-                targettype, effect, liveTime, traileffect, effectlivetime, radius, flyoverdis);
-        }
-        return;
-    }
+    Vector3 delta = { target.x - from.x, target.y - from.y, target.z - from.z };
+    float dist = sqrtf(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+    if (dist < 1.0f) return false;
 
-    if (g_SilentAimEnabled && end) {
-        Vector3 targetPos;
-        if (GetCachedTarget(&targetPos)) {
-            *end = targetPos;
-        }
-    }
+    // Stop short of the target so its own collider does not count as an obstacle.
+    float k = 0.35f / dist;
+    Vector3 end = { target.x - delta.x * k, target.y - delta.y * k, target.z - delta.z * k };
 
-    float finalSpeed = g_FastBullet ? speed * g_BulletSpeedMultiplier : speed;
-
-    g_OriginalEnable(thisPtr, skill, start, checkstart, end, pierce, distance, finalSpeed,
-        targettype, effect, liveTime, traileffect, effectlivetime, radius, flyoverdis);
+    void* args[] = { &from, &end };
+    auto hit = il2::Invoke(s_Linecast, nullptr, args);
+    return hit && *(uint8_t*)il2cpp_object_unbox(hit) != 0;
 }
 
+void Scan(const Vector3& camPos, const Vector3& camFwd) {
+    ScanStats stats = {};
+    Vector3 best = {};
+    float bestAngle = kMaxAimAngleDeg;
 
-void HookedThrowEnableCtrl(void* thisPtr, void* skill, Vector3* start, Vector3* dir, float speed,
-    float radius, Vector3* upForce, void* bounciness, int delayTrigger, bool hitStaticOver,
-    void* grenade, float liveTime, void* trailEffect, float effectLiveTime, float innerRadius,
-    int pierce, float effectScale)
-{
-    if (g_ShuttingDown.load(std::memory_order_acquire) || !g_HooksInstalled.load(std::memory_order_acquire)) {
-        if (g_OriginalThrowEnableCtrl) {
-            g_OriginalThrowEnableCtrl(thisPtr, skill, start, dir, speed, radius, upForce, bounciness,
-                delayTrigger, hitStaticOver, grenade, liveTime, trailEffect, effectLiveTime,
-                innerRadius, pierce, effectScale);
-        }
-        return;
+    auto monsters = GetMonsters();
+    if (monsters && !s_ListGetCount) {
+        auto listClass = *(Il2CppClass**)monsters;
+        s_ListGetCount = il2::Method(listClass, "get_Count", 0);
+        s_ListGetItem = il2::Method(listClass, "get_Item", 1);
     }
 
-    float finalSpeed = speed;
-    Vector3 finalDir = dir ? *dir : Vector3{0, 0, 0};
-    Vector3 finalUpForce = upForce ? *upForce : Vector3{0, 0, 0};
+    int count = 0;
+    if (monsters) il2::Get(s_ListGetCount, monsters, count);
+    stats.monsters = count;
+    if (count > kMaxMonstersScanned) count = kMaxMonstersScanned;
 
-    g_OriginalThrowEnableCtrl(thisPtr, skill, start, &finalDir, finalSpeed, radius, &finalUpForce, bounciness,
-        delayTrigger, hitStaticOver, grenade, liveTime, trailEffect, effectLiveTime,
-        innerRadius, pierce, effectScale);
+    for (int i = 0; i < count; i++) {
+        void* args[] = { &i };
+        auto monster = il2::Invoke(s_ListGetItem, monsters, args);
+        if (!monster) continue;
+
+        auto bodyPart = *(void**)((char*)monster + g_Off.bodyPartCom);
+        if (!bodyPart) { stats.noBodyPart++; continue; }
+
+        Vector3 pos;
+        if (!GetTransformPosition(FindWeakPoint(bodyPart), pos)) { stats.noWeakPoint++; continue; }
+
+        Vector3 to = { pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z };
+        float dist = sqrtf(to.x * to.x + to.y * to.y + to.z * to.z);
+        if (dist < 0.5f) continue;
+
+        float dot = (camFwd.x * to.x + camFwd.y * to.y + camFwd.z * to.z) / dist;
+        float angle = acosf(fmaxf(-1.0f, fminf(1.0f, dot))) * 57.2958f;
+        if (angle >= kMaxAimAngleDeg) { stats.outOfFov++; continue; }
+        if (angle >= bestAngle) continue;
+        if (IsOccluded(camPos, pos)) { stats.occluded++; continue; }
+
+        bestAngle = angle;
+        best = pos;
+        stats.hasTarget = true;
+    }
+
+    SetTarget(stats.hasTarget ? &best : nullptr);
+    s_stats = stats;
 }
 
-void HookedParabolaEnableCtrl(void* thisPtr, void* skill, Vector3* start, Vector3* dir, float speed,
-    float radius, Vector3* accelerate, void* bounciness, void* hitUnitBounciness, int delayTrigger,
-    bool hitOver, bool hitStaticOver, int pierce, bool ignoreMonster, int summonID, int summonSID,
-    int targetType, float maxDistance, bool hitHeroOver, bool forceSpeed, float innerRadius,
-    float scale, bool hitMonsterOver)
-{
-    if (g_ShuttingDown.load(std::memory_order_acquire) || !g_HooksInstalled.load(std::memory_order_acquire)) {
-        if (g_OriginalParabolaEnableCtrl) {
-            g_OriginalParabolaEnableCtrl(thisPtr, skill, start, dir, speed, radius, accelerate, bounciness,
-                hitUnitBounciness, delayTrigger, hitOver, hitStaticOver, pierce, ignoreMonster,
-                summonID, summonSID, targetType, maxDistance, hitHeroOver, forceSpeed, innerRadius,
-                scale, hitMonsterOver);
-        }
-        return;
+void Redirect(Vector3* end) {
+    if (!g_SilentAimEnabled || !end) return;
+    Vector3 target;
+    if (GetTarget(target)) {
+        *end = target;
+        InterlockedIncrement(&s_redirects);
+    } else {
+        InterlockedIncrement(&s_misses);
     }
+}
 
-    float finalSpeed = speed;
-    Vector3 finalDir = dir ? *dir : Vector3{0, 0, 0};
-    Vector3 finalAccelerate = accelerate ? *accelerate : Vector3{0, 0, 0};
+float BulletSpeed(float speed) {
+    return g_FastBullet ? speed * g_BulletSpeedMultiplier : speed;
+}
 
-    g_OriginalParabolaEnableCtrl(thisPtr, skill, start, &finalDir, finalSpeed, radius, &finalAccelerate, bounciness,
-        hitUnitBounciness, delayTrigger, hitOver, hitStaticOver, pierce, ignoreMonster,
-        summonID, summonSID, targetType, maxDistance, hitHeroOver, forceSpeed, innerRadius,
-        scale, hitMonsterOver);
+void EnableCtrlDetour(void* self, void* skill, Vector3* start, Vector3* showStart, Vector3* end,
+    int pierce, float distance, float speed, int targetType, void* effect, float liveTime,
+    void* trailEffect, float effectLiveTime, float radius, float flyOverDis, int passId, int extCheck) {
+    hkEnableCtrl.Hit();
+    Redirect(end);
+    hkEnableCtrl.Orig<EnableCtrl_t>()(self, skill, start, showStart, end, pierce, distance, BulletSpeed(speed),
+        targetType, effect, liveTime, trailEffect, effectLiveTime, radius, flyOverDis, passId, extCheck);
+}
+
+void EnableDetour(void* self, void* skill, Vector3* start, Vector3* checkStart, Vector3* end,
+    int pierce, float distance, float speed, int targetType, void* effect, float liveTime,
+    void* trailEffect, float effectLiveTime, float radius, float flyOverDis) {
+    hkEnable.Hit();
+    Redirect(end);
+    hkEnable.Orig<Enable_t>()(self, skill, start, checkStart, end, pierce, distance, BulletSpeed(speed),
+        targetType, effect, liveTime, trailEffect, effectLiveTime, radius, flyOverDis);
+}
+}
+
+void Aimbot::Init() {
+    auto bodyPart = il2::Class(g_ImgCSharp, "", "OCBodyPart");
+    for (auto& f : s_weakFields) f.offset = il2::FieldOffset(bodyPart, f.name, f.offset);
+
+    auto physics = il2::Class(FindImage("UnityEngine.PhysicsModule"), "UnityEngine", "Physics");
+    s_Linecast = il2::Method(physics, "Linecast", 2);
+
+    AddHook(hkEnableCtrl, &EnableCtrlDetour);
+    AddHook(hkEnable, &EnableDetour);
+}
+
+void Aimbot::Tick() {
+    if (!g_SilentAimEnabled) return;
+    Vector3 camPos, camFwd;
+    if (!GetCameraRay(camPos, camFwd)) return;
+
+    __try {
+        Scan(camPos, camFwd);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        SetTarget(nullptr);
+    }
+}
+
+void Aimbot::ClearTarget() {
+    SetTarget(nullptr);
+}
+
+void Aimbot::LogStatus() {
+    ModLog("[GFR Mod] aimbot: monsters=%d noBodyPart=%d noWeakPoint=%d outOfFov=%d occluded=%d target=%d | redirects=%ld misses=%ld\n",
+        s_stats.monsters, s_stats.noBodyPart, s_stats.noWeakPoint, s_stats.outOfFov, s_stats.occluded,
+        s_stats.hasTarget ? 1 : 0, s_redirects, s_misses);
 }

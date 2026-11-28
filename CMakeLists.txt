@@ -44,13 +44,17 @@ set(IMGUI_SOURCES
 # Mod source files (modular structure)
 set(MOD_SOURCES
     src/dllmain.cpp
+    src/core/log.cpp
     src/il2cpp/il2cpp.cpp
     src/game/game.cpp
+    src/game/dump.cpp
     src/features/settings.cpp
     src/features/aimbot.cpp
+    src/features/godmode.cpp
+    src/features/cooldown.cpp
+    src/features/ammo.cpp
     src/features/norecoil.cpp
     src/features/esp.cpp
-    src/features/weakness_hack.cpp
     src/hooks/hooks.cpp
     src/render/dx11.cpp
     src/render/menu.cpp

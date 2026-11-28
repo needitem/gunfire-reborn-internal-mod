@@ -1,69 +1,33 @@
-#include "norecoil.h"
+#include "features.h"
 #include "settings.h"
-#include <cstdio>
+#include "../hooks/hooks.h"
 
-RecoilFunc_t g_OriginalCameraCtrlRecoil = nullptr;
-RecoilFunc_t g_OriginalSightLogicRecoil = nullptr;
-RecoilFunc_t g_OriginalSightLogicBulletRecoil = nullptr;
-RecoilFunc_t g_OriginalWeaponMotionCtrlApplyRecoil = nullptr;
-GetFloatFunc_t g_OriginalGetCurDis = nullptr;
-GetFloatFunc_t g_OriginalGetCurBulletTraceRadius = nullptr;
-GetIntFunc_t g_OriginalGetCurBullet = nullptr;
+namespace {
+GameHook hkCameraRecoil{ "", "CameraCtrl", "Recoil", 0 };
+GameHook hkSightRecoil{ "", "Sight_logic", "Recoil", 0 };
+GameHook hkBulletRecoil{ "", "Sight_logic", "BulletRecoil", 0 };
+GameHook hkMotionRecoil{ "", "WeaponMotionCtrl", "ApplyRecoil", 0 };
+GameHook hkCurDis{ "", "Sight_logic", "GetCurDis", 0 };
+GameHook hkTraceRadius{ "", "Sight_logic", "GetCurBulletTraceRadius", 0 };
 
-void* g_CameraCtrlRecoilAddr = nullptr;
-void* g_SightLogicRecoilAddr = nullptr;
-void* g_SightLogicBulletRecoilAddr = nullptr;
-void* g_WeaponMotionCtrlApplyRecoilAddr = nullptr;
-void* g_GetCurDisAddr = nullptr;
-void* g_GetCurBulletTraceRadiusAddr = nullptr;
-void* g_GetCurBulletAddr = nullptr;
-
-void HookedCameraCtrlRecoil(void* thisPtr) {
-    if (!g_NoRecoil && g_OriginalCameraCtrlRecoil) {
-        g_OriginalCameraCtrlRecoil(thisPtr);
-    }
+template <GameHook& H>
+void RecoilDetour(void* self) {
+    H.Hit();
+    if (!g_NoRecoil) H.Orig<void (*)(void*)>()(self);
 }
 
-void HookedSightLogicRecoil(void* thisPtr) {
-    if (!g_NoRecoil && g_OriginalSightLogicRecoil) {
-        g_OriginalSightLogicRecoil(thisPtr);
-    }
+template <GameHook& H>
+float SpreadDetour(void* self) {
+    H.Hit();
+    return g_NoSpread ? 0.0f : H.Orig<float (*)(void*)>()(self);
+}
 }
 
-void HookedSightLogicBulletRecoil(void* thisPtr) {
-    if (!g_NoRecoil && g_OriginalSightLogicBulletRecoil) {
-        g_OriginalSightLogicBulletRecoil(thisPtr);
-    }
-}
-
-void HookedWeaponMotionCtrlApplyRecoil(void* thisPtr) {
-    if (!g_NoRecoil && g_OriginalWeaponMotionCtrlApplyRecoil) {
-        g_OriginalWeaponMotionCtrlApplyRecoil(thisPtr);
-    }
-}
-
-float HookedGetCurDis(void* thisPtr) {
-    if (g_NoSpread) {
-        return 0.0f;
-    }
-    return g_OriginalGetCurDis ? g_OriginalGetCurDis(thisPtr) : 0.0f;
-}
-
-float HookedGetCurBulletTraceRadius(void* thisPtr) {
-    if (g_NoSpread) {
-        return 0.0f;
-    }
-    return g_OriginalGetCurBulletTraceRadius ? g_OriginalGetCurBulletTraceRadius(thisPtr) : 0.0f;
-}
-
-int HookedGetCurBullet(void* thisPtr) {
-    static bool logged = false;
-    if (!logged) {
-        printf("[GFR Mod] HookedGetCurBullet called! InfiniteAmmo=%d\n", (int)g_InfiniteAmmo);
-        logged = true;
-    }
-    if (g_InfiniteAmmo) {
-        return 9999;
-    }
-    return g_OriginalGetCurBullet ? g_OriginalGetCurBullet(thisPtr) : 100;
+void NoRecoil::Init() {
+    AddHook(hkCameraRecoil, &RecoilDetour<hkCameraRecoil>);
+    AddHook(hkSightRecoil, &RecoilDetour<hkSightRecoil>);
+    AddHook(hkBulletRecoil, &RecoilDetour<hkBulletRecoil>);
+    AddHook(hkMotionRecoil, &RecoilDetour<hkMotionRecoil>);
+    AddHook(hkCurDis, &SpreadDetour<hkCurDis>);
+    AddHook(hkTraceRadius, &SpreadDetour<hkTraceRadius>);
 }

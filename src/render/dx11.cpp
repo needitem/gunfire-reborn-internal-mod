@@ -1,5 +1,6 @@
 #include "dx11.h"
 #include "menu.h"
+#include "../core/log.h"
 #include "../features/settings.h"
 #include "../features/esp.h"
 #include "imgui.h"
@@ -8,7 +9,6 @@
 #include <MinHook.h>
 #include <cstdio>
 
-extern void ModLog(const char* fmt, ...);
 
 ID3D11Device* g_pDevice = nullptr;
 ID3D11DeviceContext* g_pContext = nullptr;
@@ -62,7 +62,7 @@ void InitImGui(IDXGISwapChain* swapChain) {
     g_OriginalWndProc = (WNDPROC)SetWindowLongPtr(g_GameWindow, GWLP_WNDPROC, (LONG_PTR)HookedWndProc);
     
     g_ImGuiInitialized = true;
-    printf("[GFR Mod] ImGui initialized\n");
+    ModLog("[GFR Mod] ImGui initialized\n");
 }
 
 HRESULT __stdcall HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
@@ -139,7 +139,7 @@ void* GetPresentAddress() {
         0, 0, 100, 100, nullptr, nullptr, wc.hInstance, nullptr);
     
     if (!dummyWindow) {
-        printf("[GFR Mod] Failed to create dummy window\n");
+        ModLog("[GFR Mod] Failed to create dummy window\n");
         return nullptr;
     }
     
@@ -165,7 +165,7 @@ void* GetPresentAddress() {
         &swapChain, &device, &featureLevel, &context);
     
     if (FAILED(hr)) {
-        printf("[GFR Mod] Failed to create dummy D3D11 device: 0x%08X\n", hr);
+        ModLog("[GFR Mod] Failed to create dummy D3D11 device: 0x%08X\n", hr);
         DestroyWindow(dummyWindow);
         UnregisterClass(wc.lpszClassName, wc.hInstance);
         return nullptr;
@@ -186,21 +186,21 @@ void* GetPresentAddress() {
 bool InstallDX11Hooks() {
     g_PresentAddr = GetPresentAddress();
     if (!g_PresentAddr) {
-        printf("[GFR Mod] Failed to get Present address\n");
+        ModLog("[GFR Mod] Failed to get Present address\n");
         return false;
     }
     
     if (MH_CreateHook(g_PresentAddr, (void*)HookedPresent, (void**)&g_OriginalPresent) != MH_OK) {
-        printf("[GFR Mod] Failed to create Present hook\n");
+        ModLog("[GFR Mod] Failed to create Present hook\n");
         return false;
     }
     
     if (MH_EnableHook(g_PresentAddr) != MH_OK) {
-        printf("[GFR Mod] Failed to enable Present hook\n");
+        ModLog("[GFR Mod] Failed to enable Present hook\n");
         return false;
     }
     
-    printf("[GFR Mod] DX11 hooks installed\n");
+    ModLog("[GFR Mod] DX11 hooks installed\n");
     return true;
 }
 

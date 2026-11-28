@@ -77,6 +77,29 @@ extern il2cpp_image_get_class_t il2cpp_image_get_class;
 
 extern HMODULE g_GameAssembly;
 
-// Helper functions
 Il2CppImage* FindImage(const char* name);
 bool InitIL2CPP();
+
+// Null-safe wrappers. Every lookup logs what is missing, so a game update shows up in the log.
+namespace il2 {
+Il2CppClass* Class(Il2CppImage* img, const char* ns, const char* name);
+Il2CppMethod* Method(Il2CppClass* klass, const char* name, int argc);
+void* MethodPointer(Il2CppMethod* method);
+void* Resolve(Il2CppImage* img, const char* ns, const char* klass, const char* method, int argc);
+int FieldOffset(Il2CppClass* klass, const char* name, int fallback);
+Il2CppObject* Invoke(Il2CppMethod* method, void* obj, void** args = nullptr);
+
+template <class T>
+bool Get(Il2CppMethod* method, void* obj, T& out) {
+    auto boxed = Invoke(method, obj);
+    if (!boxed) return false;
+    out = *(T*)il2cpp_object_unbox(boxed);
+    return true;
+}
+
+template <class T>
+void Set(Il2CppMethod* method, void* obj, T value) {
+    void* args[] = { &value };
+    Invoke(method, obj, args);
+}
+}

@@ -1,4 +1,5 @@
 #include "il2cpp.h"
+#include "../core/log.h"
 
 // Global function pointers
 il2cpp_domain_get_t il2cpp_domain_get = nullptr;
@@ -87,4 +88,52 @@ bool InitIL2CPP() {
     il2cpp_image_get_class = (il2cpp_image_get_class_t)GetProcAddress(g_GameAssembly, "il2cpp_image_get_class");
 
     return il2cpp_domain_get && il2cpp_runtime_invoke && il2cpp_thread_attach;
+}
+
+namespace il2 {
+
+Il2CppClass* Class(Il2CppImage* img, const char* ns, const char* name) {
+    auto klass = img ? il2cpp_class_from_name(img, ns, name) : nullptr;
+    if (!klass) ModLog("[GFR Mod] MISSING class %s%s%s\n", ns, ns[0] ? "." : "", name);
+    return klass;
+}
+
+Il2CppMethod* Method(Il2CppClass* klass, const char* name, int argc) {
+    if (!klass) return nullptr;
+    auto method = il2cpp_class_get_method_from_name(klass, name, argc);
+    if (!method) ModLog("[GFR Mod] MISSING method %s.%s(%d args)\n", il2cpp_class_get_name(klass), name, argc);
+    return method;
+}
+
+void* MethodPointer(Il2CppMethod* method) {
+    if (!method) return nullptr;
+    void* ptr = il2cpp_method_get_pointer ? il2cpp_method_get_pointer(method) : nullptr;
+    // MethodInfo.methodPointer is the first field
+    return ptr ? ptr : *(void**)method;
+}
+
+void* Resolve(Il2CppImage* img, const char* ns, const char* klass, const char* method, int argc) {
+    return MethodPointer(Method(Class(img, ns, klass), method, argc));
+}
+
+int FieldOffset(Il2CppClass* klass, const char* name, int fallback) {
+    if (!klass) return fallback;
+    auto field = il2cpp_class_get_field_from_name(klass, name);
+    if (!field) {
+        ModLog("[GFR Mod] MISSING field %s.%s, keeping old offset 0x%x\n", il2cpp_class_get_name(klass), name, fallback);
+        return fallback;
+    }
+    int offset = il2cpp_field_get_offset(field);
+    if (offset != fallback)
+        ModLog("[GFR Mod] offset %s.%s moved 0x%x -> 0x%x\n", il2cpp_class_get_name(klass), name, fallback, offset);
+    return offset;
+}
+
+Il2CppObject* Invoke(Il2CppMethod* method, void* obj, void** args) {
+    if (!method) return nullptr;
+    void* exception = nullptr;
+    auto result = il2cpp_runtime_invoke(method, obj, args, &exception);
+    return exception ? nullptr : result;
+}
+
 }
