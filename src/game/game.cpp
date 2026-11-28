@@ -607,8 +607,8 @@ void TickGodmode(Il2CppObject* localPlayer) {
         if (g_SetDebugStatus) {
             int flags = g_DebugAllFlags;
             void* args[] = { &flags };
-            Il2CppObject* exc = nullptr;
-            il2cpp_runtime_invoke(g_SetDebugStatus, playerProp, args, &exc);
+            void* exc = nullptr;
+            il2cpp_runtime_invoke(g_SetDebugStatus, playerProp, args, (void**)&exc);
             if (!godDbg) {
                 ModLog("[GFR Mod] Godmode: set_DebugStatus(0x%x) on %p exc=%p\n", flags, playerProp, exc);
             }
@@ -617,8 +617,8 @@ void TickGodmode(Il2CppObject* localPlayer) {
         // Diagnostic: read back DebugStatus to verify it was set
         if (g_GetDebugStatus && diagCount < 3) {
             diagCount++;
-            Il2CppObject* exc = nullptr;
-            auto result = il2cpp_runtime_invoke(g_GetDebugStatus, playerProp, nullptr, &exc);
+            void* exc = nullptr;
+            auto result = il2cpp_runtime_invoke(g_GetDebugStatus, playerProp, nullptr, (void**)&exc);
             if (result && !exc) {
                 int curStatus = *(int*)il2cpp_object_unbox(result);
                 ModLog("[GFR Mod] Godmode readback: DebugStatus=%d (0x%x) wanted=0x%x\n",
