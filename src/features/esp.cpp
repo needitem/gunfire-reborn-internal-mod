@@ -190,7 +190,12 @@ void ResolveFightTypesFromGame() {
     }
 }
 
-bool IsSecretWallSid(int sid) {
+bool IsNpcFightTypeCategory(int fightType) {
+    return (fightType & 0xFF000000) == 0x02000000;
+}
+
+bool IsSecretWallSid(int sid, int fightType) {
+    if (!IsNpcFightTypeCategory(fightType)) return false;
     return sid == SID_SECRET_WALL ||
            sid == SID_SECRET_WALL_2 ||
            sid == SID_SECRET_WALL_3 ||
@@ -198,7 +203,8 @@ bool IsSecretWallSid(int sid) {
            sid == SID_SECRET_WALL_5;
 }
 
-bool IsSecretPortalSid(int sid) {
+bool IsSecretPortalSid(int sid, int fightType) {
+    if (!IsNpcFightTypeCategory(fightType)) return false;
     return sid == SID_SECRET_PORTAL ||
            sid == SID_SECRET_PORTAL_2 ||
            sid == SID_SECRET_PORTAL_3;
@@ -464,8 +470,8 @@ void UpdateESPObjects() {
         int fightType = *(int*)((char*)playerObj + OFFSET_FIGHTTYPE);
         int sid = *(int*)((char*)playerObj + OFFSET_SID);
         
-        bool isSecretWall = IsSecretWallSid(sid);
-        bool isSecretPortal = IsSecretPortalSid(sid);
+        bool isSecretWall = IsSecretWallSid(sid, fightType);
+        bool isSecretPortal = IsSecretPortalSid(sid, fightType);
         bool isTreasureBox = IsRewardNpcFightType(fightType);
         bool isEventBox = (fightType == GetNpcEventFightType());
         bool isGenericNpc = g_ShowNPCESP && IsServiceNpcFightType(fightType);
