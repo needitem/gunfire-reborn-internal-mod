@@ -73,6 +73,10 @@ Il2CppClass* g_GMStateManager = nullptr;
 void* g_MainCtrlField = nullptr;
 void* g_PlayerDictField = nullptr;
 
+// Aimbot hook target addresses
+void* g_EnableCtrlAddr = nullptr;
+void* g_EnableAddr = nullptr;
+
 // Direct function pointers
 GetPositionInjected_t g_GetPositionInjected = nullptr;
 SetPositionInjected_t g_SetPositionInjected = nullptr;
@@ -94,6 +98,8 @@ static Il2CppMethod* g_SetNoCostBulletMethod = nullptr;
 static Il2CppMethod* g_SetNocdMethod = nullptr;
 static Il2CppMethod* g_SetInvincible = nullptr;
 static Il2CppClass* g_NewPlayerObject = nullptr;
+static Il2CppMethod* g_SetDebugStatus = nullptr;
+static Il2CppMethod* g_GetDebugStatus = nullptr;
 
 // ========== COMPREHENSIVE METADATA DUMPER ==========
 // Dumps ALL classes, methods, and fields from Assembly-CSharp to a file
@@ -341,10 +347,18 @@ bool InitGame() {
         g_SetShield = il2cpp_class_get_method_from_name(g_PlayerProp, "set_Shield", 1);
         g_GetMaxArmor = il2cpp_class_get_method_from_name(g_PlayerProp, "get_ArmorMax", 0);
         g_SetArmor = il2cpp_class_get_method_from_name(g_PlayerProp, "set_Armor", 1);
+        g_SetDebugStatus = il2cpp_class_get_method_from_name(g_PlayerProp, "set_DebugStatus", 1);
+        g_GetDebugStatus = il2cpp_class_get_method_from_name(g_PlayerProp, "get_DebugStatus", 0);
         ModLog("[GFR Mod] Godmode: MaxHP=%p SetHP=%p MaxShield=%p SetShield=%p MaxArmor=%p SetArmor=%p\n",
             (void*)g_GetMaxHP, (void*)g_SetHP, (void*)g_GetMaxShield,
             (void*)g_SetShield, (void*)g_GetMaxArmor, (void*)g_SetArmor);
+        ModLog("[GFR Mod] DebugStatus: get=%p set=%p\n", (void*)g_GetDebugStatus, (void*)g_SetDebugStatus);
     }
+
+    // Aimbot: resolve EnableCtrl/Enable on SkillBolt.RayCastCartoon
+    g_EnableCtrlAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "RayCastCartoon", "EnableCtrl", 16);
+    g_EnableAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "RayCastCartoon", "Enable", 14);
+    ModLog("[GFR Mod] Aimbot: EnableCtrl=%p Enable=%p\n", g_EnableCtrlAddr, g_EnableAddr);
 
     ModLog("[GFR Mod] InitGame final: GetMonsters=%p GetWeakTrans=%p GetPosition=%p\n",
         (void*)g_GetMonsters, (void*)g_GetWeakTrans, (void*)g_GetPosition);
@@ -545,41 +559,42 @@ void TickGodmode(Il2CppObject* localPlayer) {
     static bool godDbg = false;
 
     __try {
-        // Method 1: SetInvincible(true) on the player object
-        if (g_SetInvincible) {
-            bool val = true;
-            void* args[] = { &val };
-            il2cpp_runtime_invoke(g_SetInvincible, localPlayer, args, nullptr);
-            if (!godDbg) ModLog("[GFR Mod] Godmode: SetInvincible(true) on %p\n", localPlayer);
+        auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
+        if (!playerProp) return;
+
+        // Primary: set DebugStatus with all debug flags OR'd together
+        // DebugState enum: NOPFCD=1, NODIE=2, NOCOSTBULLET=4, WUDI=8 (assumed bit flags)
+        if (g_SetDebugStatus) {
+            int allFlags = 0xF;
+            void* args[] = { &allFlags };
+            il2cpp_runtime_invoke(g_SetDebugStatus, playerProp, args, nullptr);
+            if (!godDbg) ModLog("[GFR Mod] Godmode: set_DebugStatus(0xF) on %p\n", playerProp);
         }
 
-        // Method 2: also freeze HP/Shield/Armor at max as backup
-        auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
-        if (playerProp) {
-            if (g_GetMaxHP && g_SetHP) {
-                auto maxObj = il2cpp_runtime_invoke(g_GetMaxHP, playerProp, nullptr, nullptr);
-                if (maxObj) {
-                    int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
-                    if (!godDbg) ModLog("[GFR Mod] Godmode: HPMax=%lld\n", maxVal);
-                    void* args[] = { &maxVal };
-                    il2cpp_runtime_invoke(g_SetHP, playerProp, args, nullptr);
-                }
+        // Backup: freeze HP/Shield/Armor at max
+        if (g_GetMaxHP && g_SetHP) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxHP, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                if (!godDbg) ModLog("[GFR Mod] Godmode: HPMax=%lld\n", maxVal);
+                void* args[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetHP, playerProp, args, nullptr);
             }
-            if (g_GetMaxShield && g_SetShield) {
-                auto maxObj = il2cpp_runtime_invoke(g_GetMaxShield, playerProp, nullptr, nullptr);
-                if (maxObj) {
-                    int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
-                    void* args[] = { &maxVal };
-                    il2cpp_runtime_invoke(g_SetShield, playerProp, args, nullptr);
-                }
+        }
+        if (g_GetMaxShield && g_SetShield) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxShield, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                void* args[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetShield, playerProp, args, nullptr);
             }
-            if (g_GetMaxArmor && g_SetArmor) {
-                auto maxObj = il2cpp_runtime_invoke(g_GetMaxArmor, playerProp, nullptr, nullptr);
-                if (maxObj) {
-                    int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
-                    void* args[] = { &maxVal };
-                    il2cpp_runtime_invoke(g_SetArmor, playerProp, args, nullptr);
-                }
+        }
+        if (g_GetMaxArmor && g_SetArmor) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxArmor, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                void* args[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetArmor, playerProp, args, nullptr);
             }
         }
     } __except(EXCEPTION_EXECUTE_HANDLER) {
