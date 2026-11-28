@@ -306,10 +306,16 @@ static void DumpAllMetadata() {
     printf("[GFR Mod] Metadata dump complete: %s (%zu classes)\n", dumpPath, classCount);
 }
 
+extern void ModLog(const char* fmt, ...);
+
 bool InitGame() {
     auto imgCSharp = FindImage("Assembly-CSharp");
     auto imgCore = FindImage("UnityEngine.CoreModule");
-    if (!imgCSharp || !imgCore) return false;
+    if (!imgCSharp || !imgCore) {
+        ModLog("[GFR Mod] InitGame: images not found CSharp=%p Core=%p\n", imgCSharp, imgCore);
+        return false;
+    }
+    ModLog("[GFR Mod] InitGame: images OK CSharp=%p Core=%p\n", imgCSharp, imgCore);
     
     g_NewPlayerManager = il2cpp_class_from_name(imgCSharp, "", "NewPlayerManager");
     g_NewItemProp = il2cpp_class_from_name(imgCSharp, "", "NewItemProp");
@@ -318,8 +324,14 @@ bool InitGame() {
     g_OCBodyPart = il2cpp_class_from_name(imgCSharp, "", "OCBodyPart");
     auto Transform = il2cpp_class_from_name(imgCore, "UnityEngine", "Transform");
     
-    if (!g_NewPlayerManager) return false;
-    
+    ModLog("[GFR Mod] Classes: NPM=%p NIP=%p PP=%p DM=%p OCB=%p Tr=%p\n",
+        (void*)g_NewPlayerManager, (void*)g_NewItemProp, (void*)g_PlayerProp,
+        (void*)g_DropManager, (void*)g_OCBodyPart, (void*)Transform);
+    if (!g_NewPlayerManager) {
+        ModLog("[GFR Mod] InitGame: NewPlayerManager not found!\n");
+        return false;
+    }
+
     g_GetMonsters = il2cpp_class_get_method_from_name(g_NewPlayerManager, "GetMonsters", 0);
     g_GetPlayer = il2cpp_class_get_method_from_name(g_NewPlayerManager, "GetPlayer", 1);
     
@@ -466,7 +478,13 @@ bool InitGame() {
     g_EPAddScanRuleAddr = nullptr;
     printf("[GFR Mod] AntiCheat: IsReport=%p (MinHook), EP methods patched via MethodInfo swap\n", g_GetIsReportAddr);
 
-    return g_GetMonsters && g_GetWeakTrans && g_GetPosition;
+    ModLog("[GFR Mod] InitGame final: GetMonsters=%p GetWeakTrans=%p GetPosition=%p\n",
+        (void*)g_GetMonsters, (void*)g_GetWeakTrans, (void*)g_GetPosition);
+    if (!g_GetMonsters || !g_GetWeakTrans || !g_GetPosition) {
+        ModLog("[GFR Mod] InitGame FAILED: missing critical methods\n");
+        return false;
+    }
+    return true;
 }
 
 Il2CppObject* GetLocalPlayer() {
