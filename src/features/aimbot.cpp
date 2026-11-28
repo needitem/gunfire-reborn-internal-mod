@@ -82,9 +82,11 @@ bool IsTargetOccluded(const Vector3& from, const Vector3& target) {
 void UpdateCachedTarget(Vector3* aimStart, Vector3* aimEnd) {
     if (!g_GetMonsters || !g_GetWeakTrans || !g_GetPosition) return;
     
+    static int diagCount = 0;
     __try {
         auto monsters = il2cpp_runtime_invoke(g_GetMonsters, nullptr, nullptr, nullptr);
         if (!monsters) {
+            if (diagCount < 3) { printf("[GFR Mod] Aimbot: GetMonsters returned NULL\n"); diagCount++; }
             AcquireSRWLockExclusive(&g_TargetLock);
             g_CachedTarget.valid = false;
             ReleaseSRWLockExclusive(&g_TargetLock);
@@ -101,7 +103,8 @@ void UpdateCachedTarget(Vector3* aimStart, Vector3* aimEnd) {
         auto countObj = il2cpp_runtime_invoke(g_ListGetCount, monsters, nullptr, nullptr);
         if (!countObj) return;
         int count = *(int*)il2cpp_object_unbox(countObj);
-        
+        if (diagCount < 5) { printf("[GFR Mod] Aimbot: monster count=%d\n", count); }
+
         if (count == 0) {
             AcquireSRWLockExclusive(&g_TargetLock);
             g_CachedTarget.valid = false;
@@ -138,6 +141,8 @@ void UpdateCachedTarget(Vector3* aimStart, Vector3* aimEnd) {
             // 우선순위: SpecialWeakness > Monster_Weakness
             auto weakTrans = GetBestWeaknessTrans(bodyPartCom);
             if (!weakTrans) continue;
+            static int weakLog = 0;
+            if (weakLog < 3) { weakLog++; printf("[GFR Mod] Aimbot: monster[%d] weakness trans=%p\n", i, weakTrans); }
             
             auto posObj = il2cpp_runtime_invoke(g_GetPosition, weakTrans, nullptr, nullptr);
             if (!posObj) continue;
@@ -169,6 +174,8 @@ void UpdateCachedTarget(Vector3* aimStart, Vector3* aimEnd) {
             }
         }
         
+        if (diagCount < 5) { printf("[GFR Mod] Aimbot: found=%d bestAngle=%.1f\n", found ? 1 : 0, bestAngle); diagCount++; }
+
         AcquireSRWLockExclusive(&g_TargetLock);
         if (found) {
             g_CachedTarget.x = bestPos.x;
@@ -181,6 +188,8 @@ void UpdateCachedTarget(Vector3* aimStart, Vector3* aimEnd) {
         ReleaseSRWLockExclusive(&g_TargetLock);
         
     } __except(EXCEPTION_EXECUTE_HANDLER) {
+        static bool excLogged = false;
+        if (!excLogged) { printf("[GFR Mod] Aimbot: UpdateCachedTarget EXCEPTION\n"); excLogged = true; }
         AcquireSRWLockExclusive(&g_TargetLock);
         g_CachedTarget.valid = false;
         ReleaseSRWLockExclusive(&g_TargetLock);

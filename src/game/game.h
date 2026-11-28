@@ -132,6 +132,9 @@ extern void* g_EnableCtrlAddr;
 extern void* g_EnableAddr;
 extern void* g_IsIgnoredamageAddr;
 extern void* g_SetHPAddr;
+extern void* g_SetShieldAddr;
+extern void* g_SetArmorAddr;
+extern void* g_SkillCDIsZeroAddr;
 
 // Game functions
 bool InitGame();
