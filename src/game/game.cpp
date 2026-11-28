@@ -320,11 +320,11 @@ bool InitGame() {
 
     // Godmode methods (via runtime_invoke)
     if (g_PlayerProp) {
-        g_GetMaxHP = il2cpp_class_get_method_from_name(g_PlayerProp, "get_MaxHP", 0);
+        g_GetMaxHP = il2cpp_class_get_method_from_name(g_PlayerProp, "get_HPMax", 0);
         g_SetHP = il2cpp_class_get_method_from_name(g_PlayerProp, "set_HP", 1);
-        g_GetMaxShield = il2cpp_class_get_method_from_name(g_PlayerProp, "get_MaxShield", 0);
+        g_GetMaxShield = il2cpp_class_get_method_from_name(g_PlayerProp, "get_ShieldMax", 0);
         g_SetShield = il2cpp_class_get_method_from_name(g_PlayerProp, "set_Shield", 1);
-        g_GetMaxArmor = il2cpp_class_get_method_from_name(g_PlayerProp, "get_MaxArmor", 0);
+        g_GetMaxArmor = il2cpp_class_get_method_from_name(g_PlayerProp, "get_ArmorMax", 0);
         g_SetArmor = il2cpp_class_get_method_from_name(g_PlayerProp, "set_Armor", 1);
         ModLog("[GFR Mod] Godmode: MaxHP=%p SetHP=%p MaxShield=%p SetShield=%p MaxArmor=%p SetArmor=%p\n",
             (void*)g_GetMaxHP, (void*)g_SetHP, (void*)g_GetMaxShield,
