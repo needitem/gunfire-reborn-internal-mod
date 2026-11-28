@@ -2,7 +2,6 @@
 #include "../features/norecoil.h"
 #include "../features/aimbot.h"
 #include "../features/settings.h"
-#include "../features/weakness_hack.h"
 #include <cstdio>
 
 extern void ModLog(const char* fmt, ...);
@@ -84,62 +83,13 @@ GetWarCash_t g_GetWarCash = nullptr;
 SetWarCash_t g_SetWarCash = nullptr;
 GetPlayerProp_t g_GetPlayerPropFunc = nullptr;
 
-// Infinite ammo hook
-void* g_GetNoCostBulletAddr = nullptr;
-GetNoCostBullet_t g_OriginalGetNoCostBullet = nullptr;
-void* g_SetCurBulletAddr = nullptr;
-void* g_SetClientCurBulletAddr = nullptr;
-void* g_SetCurPFBulletAddr = nullptr;
-SetBulletValue_t g_OriginalSetCurBullet = nullptr;
-SetBulletValue_t g_OriginalSetClientCurBullet = nullptr;
-SetBulletValue_t g_OriginalSetCurPFBullet = nullptr;
-
-
-// No Cooldown hook
-void* g_ReturnNocdAddr = nullptr;
-ReturnNocd_t g_OriginalReturnNocd = nullptr;
-
-// Infinite Grenades hook
-void* g_TriggerThrowSkillAddr = nullptr;
-TriggerThrowSkill_t g_OriginalTriggerThrowSkill = nullptr;
-
-// Weakness hit hack
-CartoonDataSetSkilllRay_t g_OriginalCartoonDataSetSkilllRay = nullptr;
-CartoonDataPacketSkillRay_t g_OriginalCartoonDataPacketSkillRay = nullptr;
-SClientHitInfoCtor_t g_OriginalSClientHitInfoCtor = nullptr;
-
-void* g_CartoonDataSetSkilllRayAddr = nullptr;
-void* g_CartoonDataPacketSkillRayAddr = nullptr;
-void* g_SClientHitInfoCtorAddr = nullptr;
-
-void* g_WeaknessString = nullptr;
-void* g_SpecialWeaknessString = nullptr;
-
-OnReloadBullet_t g_OriginalOnReloadBullet = nullptr;
-void* g_OnReloadBulletAddr = nullptr;
-
-OnReloadBulletCallBack_t g_OnReloadBulletCallBack = nullptr;
-void* g_OnReloadBulletCallBackAddr = nullptr;
-
-// Godmode hooks - property setters
-SetPropInt64_t g_OriginalSetHP = nullptr;
-SetPropInt64_t g_OriginalSetShield = nullptr;
-SetPropInt64_t g_OriginalSetArmor = nullptr;
-void* g_SetHPAddr = nullptr;
-void* g_SetShieldAddr = nullptr;
-void* g_SetArmorAddr = nullptr;
-
-// Anti-cheat bypass
-GetIsReport_t g_OriginalGetIsReport = nullptr;
-void* g_GetIsReportAddr = nullptr;
-EPInit_t g_OriginalEPInit = nullptr;
-void* g_EPInitAddr = nullptr;
-EPVoidMethod_t g_OriginalEPLoginIn = nullptr;
-EPVoidMethod_t g_OriginalEPOnServerLogin = nullptr;
-void* g_EPLoginInAddr = nullptr;
-void* g_EPOnServerLoginAddr = nullptr;
-EPAddScanRule_t g_OriginalEPAddScanRule = nullptr;
-void* g_EPAddScanRuleAddr = nullptr;
+// Godmode methods (file-scope, used only by TickGodmode)
+static Il2CppMethod* g_GetMaxHP = nullptr;
+static Il2CppMethod* g_SetHP = nullptr;
+static Il2CppMethod* g_GetMaxShield = nullptr;
+static Il2CppMethod* g_SetShield = nullptr;
+static Il2CppMethod* g_GetMaxArmor = nullptr;
+static Il2CppMethod* g_SetArmor = nullptr;
 
 // ========== COMPREHENSIVE METADATA DUMPER ==========
 // Dumps ALL classes, methods, and fields from Assembly-CSharp to a file
@@ -289,14 +239,14 @@ bool InitGame() {
     }
     ModLog("[GFR Mod] InitGame: found %zu assemblies\n", (size_t)0);
     ModLog("[GFR Mod] InitGame: images OK CSharp=%p Core=%p\n", imgCSharp, imgCore);
-    
+
     g_NewPlayerManager = il2cpp_class_from_name(imgCSharp, "", "NewPlayerManager");
     g_NewItemProp = il2cpp_class_from_name(imgCSharp, "", "NewItemProp");
     g_PlayerProp = il2cpp_class_from_name(imgCSharp, "", "PlayerProp");
     g_DropManager = il2cpp_class_from_name(imgCSharp, "", "DropManager");
     g_OCBodyPart = il2cpp_class_from_name(imgCSharp, "", "OCBodyPart");
     auto Transform = il2cpp_class_from_name(imgCore, "UnityEngine", "Transform");
-    
+
     ModLog("[GFR Mod] Classes: NPM=%p NIP=%p PP=%p DM=%p OCB=%p Tr=%p\n",
         (void*)g_NewPlayerManager, (void*)g_NewItemProp, (void*)g_PlayerProp,
         (void*)g_DropManager, (void*)g_OCBodyPart, (void*)Transform);
@@ -307,7 +257,7 @@ bool InitGame() {
 
     g_GetMonsters = il2cpp_class_get_method_from_name(g_NewPlayerManager, "GetMonsters", 0);
     g_GetPlayer = il2cpp_class_get_method_from_name(g_NewPlayerManager, "GetPlayer", 1);
-    
+
     if (g_NewItemProp) {
         g_GetMaxBullet = il2cpp_class_get_method_from_name(g_NewItemProp, "get_MaxBullet", 0);
         g_GetCurBullet = il2cpp_class_get_method_from_name(g_NewItemProp, "get_CurBullet", 0);
@@ -316,13 +266,8 @@ bool InitGame() {
         g_GetMaxPFBullet = il2cpp_class_get_method_from_name(g_NewItemProp, "get_MaxPFBullet", 0);
         g_GetCurPFBullet = il2cpp_class_get_method_from_name(g_NewItemProp, "get_CurPFBullet", 0);
         g_SetCurPFBullet = il2cpp_class_get_method_from_name(g_NewItemProp, "set_CurPFBullet", 1);
-
-        g_SetCurBulletAddr = ResolveMethodPtr(imgCSharp, "", "NewItemProp", "set_CurBullet", 1);
-        g_SetClientCurBulletAddr = ResolveMethodPtr(imgCSharp, "", "NewItemProp", "set_ClientCurBullet", 1);
-        g_SetCurPFBulletAddr = ResolveMethodPtr(imgCSharp, "", "NewItemProp", "set_CurPFBullet", 1);
-        g_GetCurBulletAddr = ResolveMethodPtr(imgCSharp, "", "NewItemProp", "get_CurBullet", 0);
     }
-    
+
     if (g_PlayerProp) {
         g_GetSpeed = il2cpp_class_get_method_from_name(g_PlayerProp, "get_Speed", 0);
         g_SetSpeed = il2cpp_class_get_method_from_name(g_PlayerProp, "set_Speed", 1);
@@ -330,30 +275,25 @@ bool InitGame() {
         g_SetJumpHeight = il2cpp_class_get_method_from_name(g_PlayerProp, "set_JumpHeight", 1);
     }
 
-    g_OnReloadBulletCallBackAddr = ResolveMethodPtr(imgCSharp, "", "HeroAttackCtrl", "OnReloadBulletCallBack", 2);
-    g_OnReloadBulletCallBack = (OnReloadBulletCallBack_t)g_OnReloadBulletCallBackAddr;
-    g_OnReloadBulletAddr = ResolveMethodPtr(imgCSharp, "", "HeroAttackCtrl", "OnReloadBullet", 2);
-    ModLog("[GFR Mod] Reload: OnReloadBullet=%p, Callback=%p\n", g_OnReloadBulletAddr, g_OnReloadBulletCallBackAddr);
-
     if (g_DropManager) {
         g_OneGPU = il2cpp_class_get_method_from_name(g_DropManager, "OneGPU", 0);
         g_StartGPU = il2cpp_class_get_method_from_name(g_DropManager, "StartGPU", 1);
     }
-    
+
     if (g_OCBodyPart) {
         g_GetWeakTrans = il2cpp_class_get_method_from_name(g_OCBodyPart, "GetWeakTrans", 1);
     }
-    
+
     if (Transform) {
         g_GetPosition = il2cpp_class_get_method_from_name(Transform, "get_position", 0);
         g_GetForward = il2cpp_class_get_method_from_name(Transform, "get_forward", 0);
     }
-    
+
     auto Component = il2cpp_class_from_name(imgCore, "UnityEngine", "Component");
     if (Component) {
         g_GetTransform = il2cpp_class_get_method_from_name(Component, "get_transform", 0);
     }
-    
+
     auto CameraManager = il2cpp_class_from_name(imgCSharp, "", "CameraManager");
     if (CameraManager) {
         g_GetMainCameraCom = il2cpp_class_get_method_from_name(CameraManager, "get_MainCameraCom", 0);
@@ -365,69 +305,31 @@ bool InitGame() {
     }
 
     g_GMStateManager = il2cpp_class_from_name(imgCSharp, "", "GMStateManager");
-    if (g_GMStateManager) {
-        g_GetNoCostBulletAddr = ResolveMethodPtr(imgCSharp, "", "GMStateManager", "GetNoCostBullet", 0);
-        g_ReturnNocdAddr = ResolveMethodPtr(imgCSharp, "", "GMStateManager", "returnNocd", 0);
-    }
 
-    g_TriggerThrowSkillAddr = ResolveMethodPtr(imgCSharp, "", "HeroAttackCtrl", "TriggerThrowSkill", 0);
-
-    // --- Resolve all method pointers at runtime via IL2CPP API (no hardcoded RVAs) ---
-    auto imgPhysics = FindImage("UnityEngine.PhysicsModule");
-
-    // Unity engine function pointers
+    // Unity engine function pointers (direct call, not runtime_invoke)
     g_GetPositionInjected = (GetPositionInjected_t)ResolveMethodPtr(imgCore, "UnityEngine", "Transform", "get_position_Injected", 1);
     g_SetPositionInjected = (SetPositionInjected_t)ResolveMethodPtr(imgCore, "UnityEngine", "Transform", "set_position_Injected", 1);
     g_GetWorldToCameraMatrix = (GetMatrix_t)ResolveMethodPtr(imgCore, "UnityEngine", "Camera", "get_worldToCameraMatrix_Injected", 1);
     g_GetProjectionMatrix = (GetMatrix_t)ResolveMethodPtr(imgCore, "UnityEngine", "Camera", "get_projectionMatrix_Injected", 1);
 
-    // Game function pointers
+    // Game function pointers (direct call, not runtime_invoke)
     g_GetMainCameraComDirect = (GetMainCameraComDirect_t)ResolveMethodPtr(imgCSharp, "", "CameraManager", "get_MainCameraCom", 0);
     g_GetWarCash = (GetWarCash_t)ResolveMethodPtr(imgCSharp, "", "PlayerProp", "get_WarCash", 0);
     g_SetWarCash = (SetWarCash_t)ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_WarCash", 1);
     g_GetPlayerPropFunc = (GetPlayerProp_t)ResolveMethodPtr(imgCSharp, "", "NewObjectCache", "GetPlayerProp", 1);
 
-    // --- Hook target addresses (resolved here, used by InstallHooks) ---
-
-    // Aimbot
-    g_EnableCtrlAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "RayCastCartoon", "EnableCtrl", 16);
-    g_EnableAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "RayCastCartoon", "Enable", 14);
-    // Skill aim hooks are temporarily disabled.
-    g_ThrowEnableCtrlAddr = nullptr;
-    g_ParabolaEnableCtrlAddr = nullptr;
-
-    // NoRecoil
-    g_CameraCtrlRecoilAddr = ResolveMethodPtr(imgCSharp, "", "CameraCtrl", "Recoil", 0);
-    g_WeaponMotionCtrlApplyRecoilAddr = ResolveMethodPtr(imgCSharp, "", "WeaponMotionCtrl", "ApplyRecoil", 0);
-
-    // NoSpread
-    g_GetCurDisAddr = ResolveMethodPtr(imgCSharp, "", "SightData", "get_CurPosDis", 0);
-    g_GetCurBulletTraceRadiusAddr = ResolveMethodPtr(imgCSharp, "", "SightData", "get_BulletTrackRadius", 0);
-
-    // Weakness hit hack
-    g_CartoonDataSetSkilllRayAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "CartoonData", "SetSkilllRay", 1);
-    g_CartoonDataPacketSkillRayAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "CartoonData", "PacketSkillRay", 2);
-    g_SClientHitInfoCtorAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "SClientHitInfo", ".ctor", 10);
-
-    // Create weakness strings using il2cpp_string_new
-    if (il2cpp_string_new) {
-        g_WeaknessString = il2cpp_string_new("Monster_Weakness");
-        g_SpecialWeaknessString = il2cpp_string_new("Monster_SpecialWeakness");
+    // Godmode methods (via runtime_invoke)
+    if (g_PlayerProp) {
+        g_GetMaxHP = il2cpp_class_get_method_from_name(g_PlayerProp, "get_MaxHP", 0);
+        g_SetHP = il2cpp_class_get_method_from_name(g_PlayerProp, "set_HP", 1);
+        g_GetMaxShield = il2cpp_class_get_method_from_name(g_PlayerProp, "get_MaxShield", 0);
+        g_SetShield = il2cpp_class_get_method_from_name(g_PlayerProp, "set_Shield", 1);
+        g_GetMaxArmor = il2cpp_class_get_method_from_name(g_PlayerProp, "get_MaxArmor", 0);
+        g_SetArmor = il2cpp_class_get_method_from_name(g_PlayerProp, "set_Armor", 1);
+        ModLog("[GFR Mod] Godmode: MaxHP=%p SetHP=%p MaxShield=%p SetShield=%p MaxArmor=%p SetArmor=%p\n",
+            (void*)g_GetMaxHP, (void*)g_SetHP, (void*)g_GetMaxShield,
+            (void*)g_SetShield, (void*)g_GetMaxArmor, (void*)g_SetArmor);
     }
-
-    // Godmode - hook PlayerProp setters to block HP/Shield/Armor reduction
-    g_SetHPAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_HP", 1);
-    g_SetShieldAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Shield", 1);
-    g_SetArmorAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Armor", 1);
-    ModLog("[GFR Mod] Godmode: set_HP=%p set_Shield=%p set_Armor=%p\n", g_SetHPAddr, g_SetShieldAddr, g_SetArmorAddr);
-
-    // Anti-cheat bypass
-    g_GetIsReportAddr = ResolveMethodPtr(imgCSharp, "Game", "SecurityManager", "get_IsReport", 0);
-    g_EPInitAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "Init", 2);
-    g_EPLoginInAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "LoginIn", 0);
-    g_EPOnServerLoginAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "OnServerLogin", 0);
-    g_EPAddScanRuleAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "AddScanRule", 2);
-    ModLog("[GFR Mod] AntiCheat: IsReport=%p EPInit=%p EPLogin=%p\n", g_GetIsReportAddr, g_EPInitAddr, g_EPLoginInAddr);
 
     ModLog("[GFR Mod] InitGame final: GetMonsters=%p GetWeakTrans=%p GetPosition=%p\n",
         (void*)g_GetMonsters, (void*)g_GetWeakTrans, (void*)g_GetPosition);
@@ -440,30 +342,30 @@ bool InitGame() {
 Il2CppObject* GetLocalPlayer() {
     if (!g_NewPlayerManager || !g_GetPlayer || !il2cpp_field_static_get_value || !g_MainCtrlField)
         return nullptr;
-    
+
     int mainCtrl = 0;
     il2cpp_field_static_get_value(g_MainCtrlField, &mainCtrl);
     if (mainCtrl == 0) return nullptr;
-    
+
     void* args[] = { &mainCtrl };
     return il2cpp_runtime_invoke(g_GetPlayer, nullptr, args, nullptr);
 }
 
 Il2CppObject* GetCurrentWeaponItemProp(Il2CppObject* localPlayer) {
     if (!localPlayer) return nullptr;
-    
+
     auto playerCom = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERCOM);
     if (!playerCom) return nullptr;
-    
+
     auto curWeaponSlot = *(Il2CppObject**)((char*)playerCom + OFFSET_CURWEAPONASSLOT);
     if (!curWeaponSlot) return nullptr;
-    
+
     auto fstASObj = *(Il2CppObject**)((char*)curWeaponSlot + OFFSET_FSTASOBJ);
     if (!fstASObj) return nullptr;
-    
+
     auto reloadCom = *(Il2CppObject**)((char*)fstASObj + OFFSET_RELOADCOM);
     if (!reloadCom) return nullptr;
-    
+
     return *(Il2CppObject**)((char*)reloadCom + OFFSET_ITEMPROP);
 }
 
@@ -498,20 +400,20 @@ void RefillAmmo(Il2CppObject* itemProp) {
 
 void SetPlayerSpeed(Il2CppObject* localPlayer, int speed) {
     if (!localPlayer || !g_SetSpeed) return;
-    
+
     auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
     if (!playerProp) return;
-    
+
     void* args[] = { &speed };
     il2cpp_runtime_invoke(g_SetSpeed, playerProp, args, nullptr);
 }
 
 int GetPlayerSpeed(Il2CppObject* localPlayer) {
     if (!localPlayer || !g_GetSpeed) return 500;
-    
+
     auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
     if (!playerProp) return 500;
-    
+
     auto result = il2cpp_runtime_invoke(g_GetSpeed, playerProp, nullptr, nullptr);
     if (result) return *(int*)il2cpp_object_unbox(result);
     return 500;
@@ -519,20 +421,20 @@ int GetPlayerSpeed(Il2CppObject* localPlayer) {
 
 void SetJumpHeight(Il2CppObject* localPlayer, float height) {
     if (!localPlayer || !g_SetJumpHeight) return;
-    
+
     auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
     if (!playerProp) return;
-    
+
     void* args[] = { &height };
     il2cpp_runtime_invoke(g_SetJumpHeight, playerProp, args, nullptr);
 }
 
 float GetJumpHeight(Il2CppObject* localPlayer) {
     if (!localPlayer || !g_GetJumpHeight) return 1.0f;
-    
+
     auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
     if (!playerProp) return 1.0f;
-    
+
     auto result = il2cpp_runtime_invoke(g_GetJumpHeight, playerProp, nullptr, nullptr);
     if (result) return *(float*)il2cpp_object_unbox(result);
     return 1.0f;
@@ -619,115 +521,38 @@ void* GetBestWeaknessTrans(void* bodyPartCom) {
     return nullptr;
 }
 
-bool HookedGetNoCostBullet(void* thisPtr, const void* method) {
-    if (g_InfiniteAmmo) {
-        return true;
-    }
-    return g_OriginalGetNoCostBullet ? g_OriginalGetNoCostBullet(thisPtr, method) : false;
-}
+void TickGodmode(Il2CppObject* localPlayer) {
+    if (!localPlayer) return;
+    auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
+    if (!playerProp) return;
 
-static int ReadIntProp(Il2CppObject* obj, Il2CppMethod* getter, int fallback) {
-    if (!obj || !getter) return fallback;
-    auto valObj = il2cpp_runtime_invoke(getter, obj, nullptr, nullptr);
-    if (!valObj) return fallback;
-    return *(int*)il2cpp_object_unbox(valObj);
-}
-
-void HookedSetCurBullet(void* thisPtr, int value, const void* method) {
-    if (g_InfiniteAmmo && thisPtr) {
-        int maxBullet = ReadIntProp((Il2CppObject*)thisPtr, g_GetMaxBullet, value);
-        if (maxBullet > 0 && value < maxBullet) {
-            value = maxBullet;
+    __try {
+        // Freeze HP at max
+        if (g_GetMaxHP && g_SetHP) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxHP, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                void* args[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetHP, playerProp, args, nullptr);
+            }
         }
-    }
-    if (g_OriginalSetCurBullet) {
-        g_OriginalSetCurBullet(thisPtr, value, method);
-    }
-}
-
-void HookedSetClientCurBullet(void* thisPtr, int value, const void* method) {
-    if (g_InfiniteAmmo && thisPtr) {
-        int maxBullet = ReadIntProp((Il2CppObject*)thisPtr, g_GetMaxBullet, value);
-        if (maxBullet > 0 && value < maxBullet) {
-            value = maxBullet;
+        // Freeze Shield at max
+        if (g_GetMaxShield && g_SetShield) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxShield, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                void* args[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetShield, playerProp, args, nullptr);
+            }
         }
-    }
-    if (g_OriginalSetClientCurBullet) {
-        g_OriginalSetClientCurBullet(thisPtr, value, method);
-    }
-}
-
-void HookedSetCurPFBullet(void* thisPtr, int value, const void* method) {
-    if (g_InfiniteAmmo && thisPtr) {
-        int maxPFBullet = ReadIntProp((Il2CppObject*)thisPtr, g_GetMaxPFBullet, value);
-        if (maxPFBullet > 0 && value < maxPFBullet) {
-            value = maxPFBullet;
+        // Freeze Armor at max
+        if (g_GetMaxArmor && g_SetArmor) {
+            auto maxObj = il2cpp_runtime_invoke(g_GetMaxArmor, playerProp, nullptr, nullptr);
+            if (maxObj) {
+                int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                void* args[] = { &maxVal };
+                il2cpp_runtime_invoke(g_SetArmor, playerProp, args, nullptr);
+            }
         }
-    }
-    if (g_OriginalSetCurPFBullet) {
-        g_OriginalSetCurPFBullet(thisPtr, value, method);
-    }
-}
-
-bool HookedReturnNocd(void* thisPtr, const void* method) {
-    if (g_NoCooldown) {
-        return true;
-    }
-    return g_OriginalReturnNocd ? g_OriginalReturnNocd(thisPtr, method) : false;
-}
-
-bool HookedTriggerThrowSkill(void* thisPtr, const void* method) {
-    if (g_InfiniteGrenades) {
-        return true;
-    }
-    return g_OriginalTriggerThrowSkill ? g_OriginalTriggerThrowSkill(thisPtr, method) : false;
-}
-
-// HeroAttackCtrl.OnReloadBullet - integrated into infinite ammo
-bool HookedOnReloadBullet(void* thisPtr, int weaponid, void* reason) {
-    if (g_InfiniteAmmo) {
-        // Call callback immediately to complete reload.
-        if (g_OnReloadBulletCallBack) {
-            g_OnReloadBulletCallBack(thisPtr, weaponid, true);
-        }
-        return true;
-    }
-    return g_OriginalOnReloadBullet ? g_OriginalOnReloadBullet(thisPtr, weaponid, reason) : false;
-}
-
-void HookedSetHP(void* thisPtr, int64_t value, const void* method) {
-    if (g_MaxDefense && g_OriginalSetHP) {
-        return;
-    }
-    if (g_OriginalSetHP) g_OriginalSetHP(thisPtr, value, method);
-}
-
-void HookedSetShield(void* thisPtr, int64_t value, const void* method) {
-    if (g_MaxDefense && g_OriginalSetShield) {
-        return;
-    }
-    if (g_OriginalSetShield) g_OriginalSetShield(thisPtr, value, method);
-}
-
-void HookedSetArmor(void* thisPtr, int64_t value, const void* method) {
-    if (g_MaxDefense && g_OriginalSetArmor) {
-        return;
-    }
-    if (g_OriginalSetArmor) g_OriginalSetArmor(thisPtr, value, method);
-}
-
-bool HookedGetIsReport(void* thisPtr, const void* method) {
-    return false;
-}
-
-void HookedEPInit(void* thisPtr, void* epcb, void* sccb, const void* method) {
-}
-
-void HookedEPLoginIn(void* thisPtr, const void* method) {
-}
-
-void HookedEPOnServerLogin(void* thisPtr, const void* method) {
-}
-
-void HookedEPAddScanRule(void* thisPtr, void* str1, void* str2, const void* method) {
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
 }
