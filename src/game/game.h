@@ -163,6 +163,7 @@ extern ReturnNocd_t g_OriginalReturnNocd;
 bool HookedReturnNocd(void* thisPtr, const void* method);
 
 // Infinite Grenades hook
+extern void* g_TriggerThrowSkillAddr;
 typedef bool (*TriggerThrowSkill_t)(void* thisPtr, const void* method);
 extern TriggerThrowSkill_t g_OriginalTriggerThrowSkill;
 bool HookedTriggerThrowSkill(void* thisPtr, const void* method);

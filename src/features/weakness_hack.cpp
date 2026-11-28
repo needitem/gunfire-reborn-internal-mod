@@ -172,12 +172,8 @@ void HookedCartoonDataPacketSkillRay(void* thisPtr, void* basenet, void* lsthit)
 }
 
 bool InstallWeaknessHooks() {
-    // All weakness hooks are now installed via PatchMethodPointer in InitGame()
-    printf("[GFR Mod] Weakness hooks: using MethodInfo pointer swap (installed in InitGame)\n");
-    return g_OriginalSClientHitInfoCtor && g_OriginalCartoonDataSetSkilllRay && g_OriginalCartoonDataPacketSkillRay;
+    return true;
 }
 
 void RemoveWeaknessHooks() {
-    // PatchMethodPointer hooks cannot be cleanly removed at runtime —
-    // the MethodInfo pointers stay patched. This is fine for DLL unload.
 }
