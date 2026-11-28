@@ -13,7 +13,6 @@ bool g_ShowNPCESP = true;
 bool g_MenuVisible = false;
 bool g_WeaknessHack = true;
 bool g_NoCooldown = false;
-bool g_FullMapReveal = false;
 bool g_InfiniteGrenades = false;
 bool g_MaxDefense = false;
 float g_BulletSpeedMultiplier = 100.0f;

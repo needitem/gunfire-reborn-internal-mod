@@ -37,6 +37,7 @@ void RenderMenu() {
     ImGui::Text("=== Resources ===");
     ImGui::Checkbox("Infinite Ammo [F2]", &g_InfiniteAmmo);
     ImGui::Checkbox("No Cooldown [F11]", &g_NoCooldown);
+    ImGui::Checkbox("Infinite Grenades [F12]", &g_InfiniteGrenades);
 
     ImGui::Separator();
     ImGui::Text("=== Movement ===");

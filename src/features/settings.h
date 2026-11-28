@@ -15,7 +15,6 @@ extern bool g_ShowNPCESP;
 extern bool g_MenuVisible;
 extern bool g_WeaknessHack;
 extern bool g_NoCooldown;
-extern bool g_FullMapReveal;
 extern bool g_InfiniteGrenades;
 extern bool g_MaxDefense;
 extern float g_BulletSpeedMultiplier;

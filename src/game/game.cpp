@@ -126,6 +126,9 @@ SetBulletValue_t g_OriginalSetCurPFBullet = nullptr;
 void* g_ReturnNocdAddr = nullptr;
 ReturnNocd_t g_OriginalReturnNocd = nullptr;
 
+// Infinite Grenades hook
+TriggerThrowSkill_t g_OriginalTriggerThrowSkill = nullptr;
+
 // Weakness hit hack
 CartoonDataSetSkilllRay_t g_OriginalCartoonDataSetSkilllRay = nullptr;
 CartoonDataPacketSkillRay_t g_OriginalCartoonDataPacketSkillRay = nullptr;
@@ -391,6 +394,9 @@ bool InitGame() {
         g_GetNoCostBulletAddr = nullptr;
         g_ReturnNocdAddr = nullptr;
     }
+
+    // Infinite grenades — TriggerThrowSkill is inlined, use pointer swap
+    g_OriginalTriggerThrowSkill = (TriggerThrowSkill_t)PatchMethodPointer(imgCSharp, "", "HeroAttackCtrl", "TriggerThrowSkill", 0, (void*)HookedTriggerThrowSkill);
 
     // --- Resolve all method pointers at runtime via IL2CPP API (no hardcoded RVAs) ---
     auto imgPhysics = FindImage("UnityEngine.PhysicsModule");
@@ -700,6 +706,13 @@ bool HookedReturnNocd(void* thisPtr, const void* method) {
         return true;
     }
     return g_OriginalReturnNocd ? g_OriginalReturnNocd(thisPtr, method) : false;
+}
+
+bool HookedTriggerThrowSkill(void* thisPtr, const void* method) {
+    if (g_InfiniteGrenades) {
+        return true;
+    }
+    return g_OriginalTriggerThrowSkill ? g_OriginalTriggerThrowSkill(thisPtr, method) : false;
 }
 
 // HeroAttackCtrl.OnReloadBullet - integrated into infinite ammo

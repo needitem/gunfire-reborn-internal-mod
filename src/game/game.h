@@ -162,6 +162,11 @@ typedef bool (*ReturnNocd_t)(void* thisPtr, const void* method);
 extern ReturnNocd_t g_OriginalReturnNocd;
 bool HookedReturnNocd(void* thisPtr, const void* method);
 
+// Infinite Grenades hook
+typedef bool (*TriggerThrowSkill_t)(void* thisPtr, const void* method);
+extern TriggerThrowSkill_t g_OriginalTriggerThrowSkill;
+bool HookedTriggerThrowSkill(void* thisPtr, const void* method);
+
 // Weakness targeting
 void* GetBestWeaknessTrans(void* bodyPartCom);
 

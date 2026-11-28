@@ -87,6 +87,7 @@ void MainThread(HMODULE hModule) {
         if (GetAsyncKeyState(VK_F7) & 1) g_MaxDefense = !g_MaxDefense;
         if (GetAsyncKeyState(VK_F10) & 1) g_WeaknessHack = !g_WeaknessHack;
         if (GetAsyncKeyState(VK_F11) & 1) g_NoCooldown = !g_NoCooldown;
+        if (GetAsyncKeyState(VK_F12) & 1) g_InfiniteGrenades = !g_InfiniteGrenades;
 
         if (GetAsyncKeyState(VK_MBUTTON) & 1) {
             __try {
