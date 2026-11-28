@@ -12,46 +12,45 @@ Il2CppMethod* s_getArmorMax = nullptr;
 Il2CppMethod* s_setArmor = nullptr;
 
 volatile LONG64 s_maxHP = 0, s_maxShield = 0, s_maxArmor = 0;
+volatile LONG s_blocked = 0;
 
-GameHook hkSetShield{ "", "PlayerProp", "set_Shield", 1 };
-GameHook hkIsIgnoredamage{ "", "NewPlayerObject", "IsIgnoredamage", 0, 0x84ddb0 };
 GameHook hkPropChange{ "", "NewPlayerObject", "PropChange", 1 };
+GameHook hkUpdatePropValue{ "", "PropObject", "UpdatePropValue", 5 };
 
 void* volatile s_localProp = nullptr;
-volatile bool s_restoring = false;
 
 void RestoreVitals(Il2CppObject* prop) {
     if (!prop) return;
-    s_restoring = true;
     int64_t v;
     if (il2::Get(s_getHPMax, prop, v)) { s_maxHP = v; il2::Set(s_setHP, prop, v); }
     if (il2::Get(s_getShieldMax, prop, v)) { s_maxShield = v; il2::Set(s_setShield, prop, v); }
     if (il2::Get(s_getArmorMax, prop, v)) { s_maxArmor = v; il2::Set(s_setArmor, prop, v); }
-    s_restoring = false;
 }
 
-void SetShieldDetour(void* self, int64_t value) {
-    bool fromGame = !IsModThread() && !s_restoring;
-    if (fromGame) hkSetShield.Hit();
-    if (g_MaxDefense && self == s_localProp && value < s_maxShield)
-        value = s_maxShield;
-    hkSetShield.Orig<void (*)(void*, int64_t)>()(self, value);
+bool IsProtectedKey(void* ilStr) {
+    if (!ilStr) return false;
+    auto chars = (wchar_t*)((char*)ilStr + 0x14);
+    int len = *(int*)((char*)ilStr + 0x10);
+    if (len == 2 && chars[0] == L'H' && chars[1] == L'P') return true;
+    if (len == 5 && chars[0] == L'A' && chars[1] == L'r' && chars[2] == L'm' && chars[3] == L'o' && chars[4] == L'r') return true;
+    if (len == 6 && chars[0] == L'S' && chars[1] == L'h' && chars[2] == L'i' && chars[3] == L'e' && chars[4] == L'l' && chars[5] == L'd') return true;
+    return false;
 }
 
-bool IsIgnoredamageDetour(void* self) {
-    hkIsIgnoredamage.Hit();
-    if (g_MaxDefense && IsLocalPlayer(self)) return true;
-    return hkIsIgnoredamage.Orig<bool (*)(void*)>()(self);
+typedef void (*UpdatePropValue_t)(void*, void*, void*, int, bool, bool);
+
+void UpdatePropValueDetour(void* self, void* key, void* value, int p3, bool p4, bool p5) {
+    hkUpdatePropValue.Hit();
+    if (g_MaxDefense && self == s_localProp && IsProtectedKey(key)) {
+        InterlockedIncrement(&s_blocked);
+        return;
+    }
+    hkUpdatePropValue.Orig<UpdatePropValue_t>()(self, key, value, p3, p4, p5);
 }
 
 void PropChangeDetour(void* self, void* args) {
     hkPropChange.Hit();
     hkPropChange.Orig<void (*)(void*, void*)>()(self, args);
-    if (g_MaxDefense && IsLocalPlayer(self)) {
-        __try {
-            RestoreVitals(GetPlayerProp(self));
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    }
 }
 }
 
@@ -64,9 +63,8 @@ void Godmode::Init() {
     s_getArmorMax = il2::Method(playerProp, "get_ArmorMax", 0);
     s_setArmor = il2::Method(playerProp, "set_Armor", 1);
 
-    AddHook(hkSetShield, &SetShieldDetour);
-    AddHook(hkIsIgnoredamage, &IsIgnoredamageDetour);
     AddHook(hkPropChange, &PropChangeDetour);
+    AddHook(hkUpdatePropValue, &UpdatePropValueDetour);
 }
 
 void Godmode::Tick(Il2CppObject* localPlayer) {
@@ -76,5 +74,6 @@ void Godmode::Tick(Il2CppObject* localPlayer) {
 }
 
 void Godmode::LogStatus() {
-    ModLog("[GFR Mod] godmode: max hp/shield/armor=%lld/%lld/%lld\n", s_maxHP, s_maxShield, s_maxArmor);
+    ModLog("[GFR Mod] godmode: max hp/shield/armor=%lld/%lld/%lld blocked=%ld\n",
+        s_maxHP, s_maxShield, s_maxArmor, s_blocked);
 }

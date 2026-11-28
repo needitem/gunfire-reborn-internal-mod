@@ -14,7 +14,6 @@ struct Target {
 };
 Target s_target = {};
 
-// Why the last scan did or did not produce a target.
 struct ScanStats {
     int monsters, noBodyPart, noWeakPoint, outOfFov, occluded;
     bool hasTarget;
@@ -23,12 +22,12 @@ ScanStats s_stats = {};
 volatile LONG s_redirects = 0;
 volatile LONG s_misses = 0;
 
-Il2CppMethod* s_GetWeakTrans = nullptr;
-Il2CppMethod* s_GetCenterTrans = nullptr;
+int s_headWeakOff = 0x50;
+int s_selfWeakOff = 0x40;
+int s_headCenterOff = 0x60;
 
 Il2CppMethod* s_ListGetCount = nullptr;
 Il2CppMethod* s_ListGetItem = nullptr;
-Il2CppMethod* s_Linecast = nullptr;
 
 GameHook hkEnableCtrl{ "SkillBolt", "RayCastCartoon", "EnableCtrl", 16 };
 GameHook hkEnable{ "SkillBolt", "RayCastCartoon", "Enable", 14 };
@@ -53,33 +52,12 @@ bool GetTarget(Vector3& out) {
 }
 
 void* GetAimTransform(void* bodyPart) {
-    if (s_GetWeakTrans) {
-        int32_t arg = 1;
-        void* args[] = { &arg };
-        auto result = il2::Invoke(s_GetWeakTrans, bodyPart, args);
-        if (result) return result;
-    }
-    if (s_GetCenterTrans) {
-        auto result = il2::Invoke(s_GetCenterTrans, bodyPart);
-        if (result) return result;
-    }
-    return nullptr;
-}
-
-bool IsOccluded(Vector3 from, Vector3 target) {
-    if (!s_Linecast) return false;
-
-    Vector3 delta = { target.x - from.x, target.y - from.y, target.z - from.z };
-    float dist = sqrtf(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
-    if (dist < 1.0f) return false;
-
-    // Stop short of the target so its own collider does not count as an obstacle.
-    float k = 0.35f / dist;
-    Vector3 end = { target.x - delta.x * k, target.y - delta.y * k, target.z - delta.z * k };
-
-    void* args[] = { &from, &end };
-    auto hit = il2::Invoke(s_Linecast, nullptr, args);
-    return hit && *(uint8_t*)il2cpp_object_unbox(hit) != 0;
+    void* trans = *(void**)((char*)bodyPart + s_headWeakOff);
+    if (trans) return trans;
+    trans = *(void**)((char*)bodyPart + s_selfWeakOff);
+    if (trans) return trans;
+    trans = *(void**)((char*)bodyPart + s_headCenterOff);
+    return trans;
 }
 
 void Scan(const Vector3& camPos, const Vector3& camFwd) {
@@ -118,7 +96,6 @@ void Scan(const Vector3& camPos, const Vector3& camFwd) {
         float angle = acosf(fmaxf(-1.0f, fminf(1.0f, dot))) * 57.2958f;
         if (angle >= kMaxAimAngleDeg) { stats.outOfFov++; continue; }
         if (angle >= bestAngle) continue;
-        if (IsOccluded(camPos, pos)) { stats.occluded++; continue; }
 
         bestAngle = angle;
         best = pos;
@@ -165,11 +142,11 @@ void EnableDetour(void* self, void* skill, Vector3* start, Vector3* checkStart, 
 
 void Aimbot::Init() {
     auto bodyPartClass = il2::Class(g_ImgCSharp, "", "OCBodyPart");
-    s_GetWeakTrans = il2::Method(bodyPartClass, "GetWeakTrans", 1);
-    s_GetCenterTrans = il2::Method(bodyPartClass, "GetCenterTrans", 0);
-
-    auto physics = il2::Class(FindImage("UnityEngine.PhysicsModule"), "UnityEngine", "Physics");
-    s_Linecast = il2::Method(physics, "Linecast", 2);
+    if (bodyPartClass) {
+        s_selfWeakOff = il2::FieldOffset(bodyPartClass, "selfWeak", s_selfWeakOff);
+        s_headWeakOff = il2::FieldOffset(bodyPartClass, "headWeak", s_headWeakOff);
+        s_headCenterOff = il2::FieldOffset(bodyPartClass, "headCenter", s_headCenterOff);
+    }
 
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
     AddHook(hkEnable, &EnableDetour);
