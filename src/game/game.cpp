@@ -90,6 +90,9 @@ void* g_SetShieldAddr = nullptr;
 void* g_SetArmorAddr = nullptr;
 void* g_SkillCDIsZeroAddr = nullptr;
 void* g_PropChangeAddr = nullptr;
+void* g_GetSkillReadyAddr = nullptr;
+void* g_HeroShiftReadyAddr = nullptr;
+void* g_HeroSkillReadyAddr = nullptr;
 
 // Godmode methods (used by TickGodmode and PropChange hook)
 Il2CppMethod* g_GetMaxHP = nullptr;
@@ -394,8 +397,12 @@ bool InitGame() {
     if (cdmClass) {
         g_CoolDownGetInstance = il2cpp_class_get_method_from_name(cdmClass, "get_Get", 0);
         g_CoolDownClearAll = il2cpp_class_get_method_from_name(cdmClass, "ClearAll", 0);
-        ModLog("[GFR Mod] CoolDownManager: getInstance=%p ClearAll=%p\n",
-            (void*)g_CoolDownGetInstance, (void*)g_CoolDownClearAll);
+        g_GetSkillReadyAddr = ResolveMethodPtr(imgCSharp, "", "CoolDownManager", "GetSkillReady", 2);
+        g_HeroShiftReadyAddr = ResolveMethodPtr(imgCSharp, "", "CoolDownManager", "HeroShiftReady", 1);
+        g_HeroSkillReadyAddr = ResolveMethodPtr(imgCSharp, "", "CoolDownManager", "HeroSkillReady", 0);
+        ModLog("[GFR Mod] CoolDownManager: getInstance=%p ClearAll=%p GetSkillReady=%p HeroShiftReady=%p HeroSkillReady=%p\n",
+            (void*)g_CoolDownGetInstance, (void*)g_CoolDownClearAll,
+            g_GetSkillReadyAddr, g_HeroShiftReadyAddr, g_HeroSkillReadyAddr);
     }
 
     // Unity engine function pointers (direct call, not runtime_invoke)
@@ -653,18 +660,23 @@ void AutoPickup() {
 }
 
 
-// Get best weakness transform (Monster_Weakness with findNearest=true)
+// Get best weakness transform by reading OCBodyPart fields directly
 void* GetBestWeaknessTrans(void* bodyPartCom) {
     if (!bodyPartCom) return nullptr;
-
-    // GetWeakTrans with findNearest=true
-    if (g_GetWeakTrans) {
-        bool findNearest = true;
-        void* args[] = { &findNearest };
-        auto weakTrans = il2cpp_runtime_invoke(g_GetWeakTrans, bodyPartCom, args, nullptr);
-        if (weakTrans) return weakTrans;
-    }
-
+    __try {
+        // headWeak at 0x50 (best for headshots)
+        auto headWeak = *(void**)((char*)bodyPartCom + 0x50);
+        if (headWeak) return headWeak;
+        // selfWeak at 0x40
+        auto selfWeak = *(void**)((char*)bodyPartCom + 0x40);
+        if (selfWeak) return selfWeak;
+        // effectWeak at 0x48
+        auto effectWeak = *(void**)((char*)bodyPartCom + 0x48);
+        if (effectWeak) return effectWeak;
+        // headCenter at 0x60
+        auto headCenter = *(void**)((char*)bodyPartCom + 0x60);
+        if (headCenter) return headCenter;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
     return nullptr;
 }
 

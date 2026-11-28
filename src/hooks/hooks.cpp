@@ -19,9 +19,15 @@ static SetHP_t g_OriginalSetHP = nullptr;
 static SetShield_t g_OriginalSetShield = nullptr;
 static SetArmor_t g_OriginalSetArmor = nullptr;
 
-// No cooldown hook
+// No cooldown hooks
 typedef bool (*SkillCDIsZero_t)(void* thisPtr, int skillId);
 static SkillCDIsZero_t g_OriginalSkillCDIsZero = nullptr;
+typedef bool (*GetSkillReady_t)(void* thisPtr, void* attackSkill, bool* outBool);
+static GetSkillReady_t g_OriginalGetSkillReady = nullptr;
+typedef bool (*HeroShiftReady_t)(void* thisPtr, bool* outBool);
+static HeroShiftReady_t g_OriginalHeroShiftReady = nullptr;
+typedef bool (*HeroSkillReady_t)(void* thisPtr);
+static HeroSkillReady_t g_OriginalHeroSkillReady = nullptr;
 
 // PropChange hook (catch-all damage prevention)
 typedef void (*PropChange_t)(void* thisPtr, void* args);
@@ -81,10 +87,39 @@ static void HookedSetArmor(void* thisPtr, int64_t value) {
 static bool HookedSkillCDIsZero(void* thisPtr, int skillId) {
     if (g_NoCooldown) {
         static bool logged = false;
-        if (!logged) { ModLog("[GFR Mod] SkillCDIsZero HOOK -> returning true (no cooldown)\n"); logged = true; }
+        if (!logged) { ModLog("[GFR Mod] SkillCDIsZero HOOK -> returning true\n"); logged = true; }
         return true;
     }
     return g_OriginalSkillCDIsZero ? g_OriginalSkillCDIsZero(thisPtr, skillId) : false;
+}
+
+static bool HookedGetSkillReady(void* thisPtr, void* attackSkill, bool* outBool) {
+    if (g_NoCooldown) {
+        if (outBool) *outBool = false;
+        static bool logged = false;
+        if (!logged) { ModLog("[GFR Mod] GetSkillReady HOOK -> returning true\n"); logged = true; }
+        return true;
+    }
+    return g_OriginalGetSkillReady ? g_OriginalGetSkillReady(thisPtr, attackSkill, outBool) : false;
+}
+
+static bool HookedHeroShiftReady(void* thisPtr, bool* outBool) {
+    if (g_NoCooldown) {
+        if (outBool) *outBool = false;
+        static bool logged = false;
+        if (!logged) { ModLog("[GFR Mod] HeroShiftReady HOOK -> returning true\n"); logged = true; }
+        return true;
+    }
+    return g_OriginalHeroShiftReady ? g_OriginalHeroShiftReady(thisPtr, outBool) : false;
+}
+
+static bool HookedHeroSkillReady(void* thisPtr) {
+    if (g_NoCooldown) {
+        static bool logged = false;
+        if (!logged) { ModLog("[GFR Mod] HeroSkillReady HOOK -> returning true\n"); logged = true; }
+        return true;
+    }
+    return g_OriginalHeroSkillReady ? g_OriginalHeroSkillReady(thisPtr) : false;
 }
 
 extern Il2CppMethod* g_GetMaxHP;
@@ -175,6 +210,9 @@ bool InstallHooks() {
 
     // No cooldown
     hookCount += TryHook("SkillCDIsZero", g_SkillCDIsZeroAddr, (void*)HookedSkillCDIsZero, (void**)&g_OriginalSkillCDIsZero);
+    hookCount += TryHook("GetSkillReady", g_GetSkillReadyAddr, (void*)HookedGetSkillReady, (void**)&g_OriginalGetSkillReady);
+    hookCount += TryHook("HeroShiftReady", g_HeroShiftReadyAddr, (void*)HookedHeroShiftReady, (void**)&g_OriginalHeroShiftReady);
+    hookCount += TryHook("HeroSkillReady", g_HeroSkillReadyAddr, (void*)HookedHeroSkillReady, (void**)&g_OriginalHeroSkillReady);
 
     // PropChange (catch-all godmode: restore HP/Shield/Armor after any property update)
     hookCount += TryHook("PropChange", g_PropChangeAddr, (void*)HookedPropChange, (void**)&g_OriginalPropChange);
@@ -217,6 +255,9 @@ void RemoveHooks() {
     if (g_SetShieldAddr) MH_RemoveHook(g_SetShieldAddr);
     if (g_SetArmorAddr) MH_RemoveHook(g_SetArmorAddr);
     if (g_SkillCDIsZeroAddr) MH_RemoveHook(g_SkillCDIsZeroAddr);
+    if (g_GetSkillReadyAddr) MH_RemoveHook(g_GetSkillReadyAddr);
+    if (g_HeroShiftReadyAddr) MH_RemoveHook(g_HeroShiftReadyAddr);
+    if (g_HeroSkillReadyAddr) MH_RemoveHook(g_HeroSkillReadyAddr);
     if (g_PropChangeAddr) MH_RemoveHook(g_PropChangeAddr);
     if (g_CameraCtrlRecoilAddr) MH_RemoveHook(g_CameraCtrlRecoilAddr);
     if (g_SightLogicRecoilAddr) MH_RemoveHook(g_SightLogicRecoilAddr);

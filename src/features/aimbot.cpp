@@ -80,7 +80,7 @@ bool IsTargetOccluded(const Vector3& from, const Vector3& target) {
 } // namespace
 
 void UpdateCachedTarget(Vector3* aimStart, Vector3* aimEnd) {
-    if (!g_GetMonsters || !g_GetWeakTrans || !g_GetPosition) return;
+    if (!g_GetMonsters || !g_GetPosition) return;
     
     static int diagCount = 0;
     __try {

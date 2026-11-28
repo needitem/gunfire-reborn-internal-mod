@@ -136,6 +136,9 @@ extern void* g_SetShieldAddr;
 extern void* g_SetArmorAddr;
 extern void* g_SkillCDIsZeroAddr;
 extern void* g_PropChangeAddr;
+extern void* g_GetSkillReadyAddr;
+extern void* g_HeroShiftReadyAddr;
+extern void* g_HeroSkillReadyAddr;
 
 // Game functions
 bool InitGame();
