@@ -25,7 +25,6 @@ const struct {
     { VK_F5, &g_NoSpread },
     { VK_F6, &g_FastBullet },
     { VK_F7, &g_MaxDefense },
-    { VK_F11, &g_NoCooldown },
 };
 
 bool Pressed(int key) {
@@ -84,8 +83,8 @@ void TickFeatures() {
 }
 
 void LogStatus() {
-    ModLog("[GFR Mod] features: aim=%d ammo=%d god=%d nocd=%d norecoil=%d nospread=%d\n",
-        g_SilentAimEnabled, g_InfiniteAmmo, g_MaxDefense, g_NoCooldown, g_NoRecoil, g_NoSpread);
+    ModLog("[GFR Mod] features: aim=%d ammo=%d god=%d norecoil=%d nospread=%d\n",
+        g_SilentAimEnabled, g_InfiniteAmmo, g_MaxDefense, g_NoRecoil, g_NoSpread);
     LogHookStats();
     Aimbot::LogStatus();
     Godmode::LogStatus();
