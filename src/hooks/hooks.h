@@ -8,6 +8,7 @@ struct GameHook {
     const char* klass;
     const char* method;
     int argc;
+    uintptr_t nativeRva = 0;
 
     void* original = nullptr;
     volatile LONG calls = 0;

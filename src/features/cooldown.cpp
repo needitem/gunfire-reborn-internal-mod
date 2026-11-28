@@ -8,10 +8,10 @@ Il2CppMethod* s_GetManager = nullptr;
 Il2CppMethod* s_ClearAll = nullptr;
 bool s_applied = false;
 
-GameHook hkSkillCDIsZero{ "", "CoolDownManager", "SkillCDIsZero", 1 };
-GameHook hkGetSkillReady{ "", "CoolDownManager", "GetSkillReady", 2 };
-GameHook hkHeroShiftReady{ "", "CoolDownManager", "HeroShiftReady", 1 };
-GameHook hkHeroSkillReady{ "", "CoolDownManager", "HeroSkillReady", 0 };
+GameHook hkSkillCDIsZero{ "", "CoolDownManager", "SkillCDIsZero", 1, 0xab2250 };
+GameHook hkGetSkillReady{ "", "CoolDownManager", "GetSkillReady", 2, 0xab15a0 };
+GameHook hkHeroShiftReady{ "", "CoolDownManager", "HeroShiftReady", 1, 0xab1b80 };
+GameHook hkHeroSkillReady{ "", "CoolDownManager", "HeroSkillReady", 0, 0xab1d10 };
 
 bool SkillCDIsZeroDetour(void* self, int skillId) {
     hkSkillCDIsZero.Hit();

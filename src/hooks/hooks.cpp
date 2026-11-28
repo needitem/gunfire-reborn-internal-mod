@@ -33,8 +33,15 @@ bool InstallHooks() {
     int installed = 0;
     for (auto& e : s_hooks) {
         auto& h = *e.hook;
-        void* target = il2::Resolve(g_ImgCSharp, h.ns, h.klass, h.method, h.argc);
-        if (!target) continue;  // il2::Resolve already logged what is missing
+        void* target = nullptr;
+        if (h.nativeRva != 0) {
+            auto base = (uintptr_t)GetModuleHandleA("GameAssembly.dll");
+            target = (void*)(base + h.nativeRva);
+            ModLog("[GFR Mod] %s.%s using native RVA 0x%llx\n", h.klass, h.method, (unsigned long long)h.nativeRva);
+        } else {
+            target = il2::Resolve(g_ImgCSharp, h.ns, h.klass, h.method, h.argc);
+        }
+        if (!target) continue;
         MH_STATUS st = MH_CreateHook(target, e.detour, &h.original);
         if (st != MH_OK) {
             ModLog("[GFR Mod] hook FAILED %s.%s (MinHook %d)\n", h.klass, h.method, (int)st);

@@ -23,17 +23,8 @@ ScanStats s_stats = {};
 volatile LONG s_redirects = 0;
 volatile LONG s_misses = 0;
 
-// OCBodyPart transform fields, best aim point first.
-struct WeakField {
-    const char* name;
-    int offset;
-};
-WeakField s_weakFields[] = {
-    { "headWeak", 0x50 },
-    { "selfWeak", 0x40 },
-    { "effectWeak", 0x48 },
-    { "headCenter", 0x60 },
-};
+Il2CppMethod* s_GetWeakTrans = nullptr;
+Il2CppMethod* s_GetCenterTrans = nullptr;
 
 Il2CppMethod* s_ListGetCount = nullptr;
 Il2CppMethod* s_ListGetItem = nullptr;
@@ -61,9 +52,16 @@ bool GetTarget(Vector3& out) {
     return valid;
 }
 
-void* FindWeakPoint(void* bodyPart) {
-    for (auto& f : s_weakFields) {
-        if (auto transform = *(void**)((char*)bodyPart + f.offset)) return transform;
+void* GetAimTransform(void* bodyPart) {
+    if (s_GetWeakTrans) {
+        int32_t arg = 1;
+        void* args[] = { &arg };
+        auto result = il2::Invoke(s_GetWeakTrans, bodyPart, args);
+        if (result) return result;
+    }
+    if (s_GetCenterTrans) {
+        auto result = il2::Invoke(s_GetCenterTrans, bodyPart);
+        if (result) return result;
     }
     return nullptr;
 }
@@ -110,7 +108,7 @@ void Scan(const Vector3& camPos, const Vector3& camFwd) {
         if (!bodyPart) { stats.noBodyPart++; continue; }
 
         Vector3 pos;
-        if (!GetTransformPosition(FindWeakPoint(bodyPart), pos)) { stats.noWeakPoint++; continue; }
+        if (!GetTransformPosition(GetAimTransform(bodyPart), pos)) { stats.noWeakPoint++; continue; }
 
         Vector3 to = { pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z };
         float dist = sqrtf(to.x * to.x + to.y * to.y + to.z * to.z);
@@ -166,8 +164,9 @@ void EnableDetour(void* self, void* skill, Vector3* start, Vector3* checkStart, 
 }
 
 void Aimbot::Init() {
-    auto bodyPart = il2::Class(g_ImgCSharp, "", "OCBodyPart");
-    for (auto& f : s_weakFields) f.offset = il2::FieldOffset(bodyPart, f.name, f.offset);
+    auto bodyPartClass = il2::Class(g_ImgCSharp, "", "OCBodyPart");
+    s_GetWeakTrans = il2::Method(bodyPartClass, "GetWeakTrans", 1);
+    s_GetCenterTrans = il2::Method(bodyPartClass, "GetCenterTrans", 0);
 
     auto physics = il2::Class(FindImage("UnityEngine.PhysicsModule"), "UnityEngine", "Physics");
     s_Linecast = il2::Method(physics, "Linecast", 2);
