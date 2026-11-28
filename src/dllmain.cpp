@@ -94,6 +94,11 @@ void MainThread(HMODULE hModule) {
         if (now - lastDebugLog > 5000) {
             ModLog("[GFR Mod] Loop alive: %d iterations, ImGui=%d, Menu=%d\n",
                 loopCount, g_ImGuiInitialized ? 1 : 0, g_MenuVisible ? 1 : 0);
+            ModLog("[GFR Mod] Hooks: installed=%d OrigEnableCtrl=%p OrigEnable=%p\n",
+                g_HooksInstalled.load() ? 1 : 0, (void*)g_OriginalEnableCtrl, (void*)g_OriginalEnable);
+            ModLog("[GFR Mod] Features: aim=%d ammo=%d god=%d nocd=%d\n",
+                g_SilentAimEnabled ? 1 : 0, g_InfiniteAmmo ? 1 : 0,
+                g_MaxDefense ? 1 : 0, g_NoCooldown ? 1 : 0);
             lastDebugLog = now;
             loopCount = 0;
         }

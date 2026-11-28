@@ -205,6 +205,13 @@ void HookedEnableCtrl(void* thisPtr, void* skill, Vector3* start, Vector3* shows
     int pierce, float distance, float speed, int targettype, void* effect, float liveTime,
     void* trailEffect, float effectLiveTime, float radius, float flyoverdis, int passid, int extCheck)
 {
+    static int callCount = 0;
+    callCount++;
+    if (callCount <= 10) {
+        printf("[GFR Mod] EnableCtrl HOOK FIRED #%d targettype=%d end={%.1f,%.1f,%.1f}\n",
+            callCount, targettype, end ? end->x : 0, end ? end->y : 0, end ? end->z : 0);
+    }
+
     if (g_ShuttingDown.load(std::memory_order_acquire) || !g_HooksInstalled.load(std::memory_order_acquire)) {
         if (g_OriginalEnableCtrl) {
             g_OriginalEnableCtrl(thisPtr, skill, start, showstart, end, pierce, distance, speed,
@@ -213,7 +220,7 @@ void HookedEnableCtrl(void* thisPtr, void* skill, Vector3* start, Vector3* shows
         return;
     }
 
-    if (g_SilentAimEnabled && end && targettype == 1) {
+    if (g_SilentAimEnabled && end) {
         Vector3 targetPos;
         if (GetCachedTarget(&targetPos)) {
             *end = targetPos;
@@ -230,6 +237,13 @@ void HookedEnable(void* thisPtr, void* skill, Vector3* start, Vector3* checkstar
     int pierce, float distance, float speed, int targettype, void* effect, float liveTime,
     void* traileffect, float effectlivetime, float radius, float flyoverdis)
 {
+    static int callCount = 0;
+    callCount++;
+    if (callCount <= 10) {
+        printf("[GFR Mod] Enable HOOK FIRED #%d targettype=%d end={%.1f,%.1f,%.1f}\n",
+            callCount, targettype, end ? end->x : 0, end ? end->y : 0, end ? end->z : 0);
+    }
+
     if (g_ShuttingDown.load(std::memory_order_acquire) || !g_HooksInstalled.load(std::memory_order_acquire)) {
         if (g_OriginalEnable) {
             g_OriginalEnable(thisPtr, skill, start, checkstart, end, pierce, distance, speed,
@@ -238,7 +252,7 @@ void HookedEnable(void* thisPtr, void* skill, Vector3* start, Vector3* checkstar
         return;
     }
 
-    if (g_SilentAimEnabled && end && targettype == 1) {
+    if (g_SilentAimEnabled && end) {
         Vector3 targetPos;
         if (GetCachedTarget(&targetPos)) {
             *end = targetPos;

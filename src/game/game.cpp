@@ -97,6 +97,14 @@ static Il2CppClass* g_NewPlayerObject = nullptr;
 static Il2CppMethod* g_SetDebugStatus = nullptr;
 static Il2CppMethod* g_GetDebugStatus = nullptr;
 
+// DebugState enum values (read at runtime from il2cpp metadata)
+static int g_DebugNopfcd = 0;
+static int g_DebugNodie = 0;
+static int g_DebugNocostbullet = 0;
+static int g_DebugWudi = 0;
+static int g_DebugAllFlags = 0;
+static bool g_DebugEnumResolved = false;
+
 // ========== COMPREHENSIVE METADATA DUMPER ==========
 // Dumps ALL classes, methods, and fields from Assembly-CSharp to a file
 
@@ -351,6 +359,38 @@ bool InitGame() {
         ModLog("[GFR Mod] DebugStatus: get=%p set=%p\n", (void*)g_GetDebugStatus, (void*)g_SetDebugStatus);
     }
 
+    // Read DebugState enum values from il2cpp metadata at runtime
+    auto debugStateClass = il2cpp_class_from_name(imgCSharp, "ServerDefine", "DebugState");
+    if (debugStateClass && il2cpp_class_get_fields && il2cpp_field_get_name && il2cpp_field_static_get_value) {
+        void* fiter = nullptr;
+        void* field;
+        while ((field = il2cpp_class_get_fields(debugStateClass, &fiter)) != nullptr) {
+            const char* fname = il2cpp_field_get_name(field);
+            if (!fname || strcmp(fname, "value__") == 0) continue;
+            int val = 0;
+            __try {
+                il2cpp_field_static_get_value(field, &val);
+            } __except(EXCEPTION_EXECUTE_HANDLER) { continue; }
+            ModLog("[GFR Mod] DebugState.%s = %d (0x%x)\n", fname, val, val);
+            if (strstr(fname, "NOPFCD")) g_DebugNopfcd = val;
+            else if (strstr(fname, "NODIE")) g_DebugNodie = val;
+            else if (strstr(fname, "NOCOSTBULLET")) g_DebugNocostbullet = val;
+            else if (strstr(fname, "WUDI")) g_DebugWudi = val;
+        }
+        g_DebugAllFlags = g_DebugNopfcd | g_DebugNodie | g_DebugNocostbullet | g_DebugWudi;
+        g_DebugEnumResolved = (g_DebugAllFlags != 0);
+        ModLog("[GFR Mod] DebugState resolved: NOPFCD=%d NODIE=%d NOCOST=%d WUDI=%d ALL=0x%x\n",
+            g_DebugNopfcd, g_DebugNodie, g_DebugNocostbullet, g_DebugWudi, g_DebugAllFlags);
+    } else {
+        ModLog("[GFR Mod] DebugState: class not found or APIs missing (class=%p)\n", (void*)debugStateClass);
+    }
+    if (!g_DebugEnumResolved) {
+        // Fallback: try common [Flags] enum pattern
+        g_DebugNopfcd = 1; g_DebugNodie = 2; g_DebugNocostbullet = 4; g_DebugWudi = 8;
+        g_DebugAllFlags = 0xF;
+        ModLog("[GFR Mod] DebugState: using fallback bit flags 1,2,4,8\n");
+    }
+
     // Aimbot: resolve EnableCtrl/Enable on SkillBolt.RayCastCartoon
     g_EnableCtrlAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "RayCastCartoon", "EnableCtrl", 16);
     g_EnableAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "RayCastCartoon", "Enable", 14);
@@ -553,18 +593,39 @@ void* GetBestWeaknessTrans(void* bodyPartCom) {
 void TickGodmode(Il2CppObject* localPlayer) {
     if (!localPlayer) return;
     static bool godDbg = false;
+    static int diagCount = 0;
 
     __try {
         auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
-        if (!playerProp) return;
+        if (!playerProp) {
+            if (!godDbg) ModLog("[GFR Mod] Godmode: playerProp NULL at offset 0x%zx\n", OFFSET_PLAYERPROP);
+            godDbg = true;
+            return;
+        }
 
-        // Primary: set DebugStatus with all debug flags OR'd together
-        // DebugState enum: NOPFCD=1, NODIE=2, NOCOSTBULLET=4, WUDI=8 (assumed bit flags)
+        // Primary: set DebugStatus with all debug flags
         if (g_SetDebugStatus) {
-            int allFlags = 0xF;
-            void* args[] = { &allFlags };
-            il2cpp_runtime_invoke(g_SetDebugStatus, playerProp, args, nullptr);
-            if (!godDbg) ModLog("[GFR Mod] Godmode: set_DebugStatus(0xF) on %p\n", playerProp);
+            int flags = g_DebugAllFlags;
+            void* args[] = { &flags };
+            Il2CppObject* exc = nullptr;
+            il2cpp_runtime_invoke(g_SetDebugStatus, playerProp, args, &exc);
+            if (!godDbg) {
+                ModLog("[GFR Mod] Godmode: set_DebugStatus(0x%x) on %p exc=%p\n", flags, playerProp, exc);
+            }
+        }
+
+        // Diagnostic: read back DebugStatus to verify it was set
+        if (g_GetDebugStatus && diagCount < 3) {
+            diagCount++;
+            Il2CppObject* exc = nullptr;
+            auto result = il2cpp_runtime_invoke(g_GetDebugStatus, playerProp, nullptr, &exc);
+            if (result && !exc) {
+                int curStatus = *(int*)il2cpp_object_unbox(result);
+                ModLog("[GFR Mod] Godmode readback: DebugStatus=%d (0x%x) wanted=0x%x\n",
+                    curStatus, curStatus, g_DebugAllFlags);
+            } else {
+                ModLog("[GFR Mod] Godmode readback: failed result=%p exc=%p\n", result, exc);
+            }
         }
 
         // Backup: freeze HP/Shield/Armor at max
