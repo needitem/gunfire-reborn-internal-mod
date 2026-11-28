@@ -73,10 +73,6 @@ Il2CppClass* g_GMStateManager = nullptr;
 void* g_MainCtrlField = nullptr;
 void* g_PlayerDictField = nullptr;
 
-// Aimbot hook target addresses
-void* g_EnableCtrlAddr = nullptr;
-void* g_EnableAddr = nullptr;
-
 // Direct function pointers
 GetPositionInjected_t g_GetPositionInjected = nullptr;
 SetPositionInjected_t g_SetPositionInjected = nullptr;
