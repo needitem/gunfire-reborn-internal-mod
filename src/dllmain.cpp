@@ -1,6 +1,7 @@
 #include <Windows.h>
 #include <cstdio>
 #include <cstdarg>
+#include <share.h>
 #include <thread>
 #include "il2cpp/il2cpp.h"
 #include "game/game.h"
@@ -38,7 +39,7 @@ void MainThread(HMODULE hModule) {
     char* lastSlash = strrchr(logPath, '\\');
     if (lastSlash) strcpy(lastSlash + 1, "gfr_mod.log");
     else strcpy(logPath, "gfr_mod.log");
-    fopen_s(&g_LogFile, logPath, "w");
+    g_LogFile = _fsopen(logPath, "w", _SH_DENYNO);
 
     ModLog("[GFR Mod] MainThread started, log=%s\n", logPath);
     Sleep(2000);
