@@ -526,15 +526,20 @@ void TickGodmode(Il2CppObject* localPlayer) {
     auto playerProp = *(Il2CppObject**)((char*)localPlayer + OFFSET_PLAYERPROP);
     if (!playerProp) return;
 
+    static bool godDbg = false;
+
     __try {
         // Freeze HP at max
         if (g_GetMaxHP && g_SetHP) {
             auto maxObj = il2cpp_runtime_invoke(g_GetMaxHP, playerProp, nullptr, nullptr);
             if (maxObj) {
                 int64_t maxVal = *(int64_t*)il2cpp_object_unbox(maxObj);
+                if (!godDbg) { ModLog("[GFR Mod] Godmode: playerProp=%p HPMax=%lld\n", playerProp, maxVal); }
                 void* args[] = { &maxVal };
                 il2cpp_runtime_invoke(g_SetHP, playerProp, args, nullptr);
             }
+        } else if (!godDbg) {
+            ModLog("[GFR Mod] Godmode SKIP: GetMaxHP=%p SetHP=%p playerProp=%p\n", (void*)g_GetMaxHP, (void*)g_SetHP, playerProp);
         }
         // Freeze Shield at max
         if (g_GetMaxShield && g_SetShield) {
@@ -554,5 +559,8 @@ void TickGodmode(Il2CppObject* localPlayer) {
                 il2cpp_runtime_invoke(g_SetArmor, playerProp, args, nullptr);
             }
         }
-    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        if (!godDbg) ModLog("[GFR Mod] Godmode EXCEPTION\n");
+    }
+    godDbg = true;
 }

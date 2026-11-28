@@ -139,6 +139,8 @@ void MainThread(HMODULE hModule) {
 
         __try {
             auto localPlayer = GetLocalPlayer();
+            static bool playerDbg = false;
+            if (!playerDbg && localPlayer) { ModLog("[GFR Mod] LocalPlayer found: %p\n", localPlayer); playerDbg = true; }
             DWORD now = GetTickCount();
 
             // Speed boost maintenance
@@ -157,9 +159,13 @@ void MainThread(HMODULE hModule) {
 
             // Keep both normal ammo and perform ammo full while infinite ammo is enabled.
             if (g_InfiniteAmmo && localPlayer) {
+                static bool ammoDbg = false;
                 auto itemProp = GetCurrentWeaponItemProp(localPlayer);
                 if (itemProp) {
+                    if (!ammoDbg) { ModLog("[GFR Mod] RefillAmmo: itemProp=%p\n", itemProp); ammoDbg = true; }
                     RefillAmmo(itemProp);
+                } else if (!ammoDbg) {
+                    ModLog("[GFR Mod] RefillAmmo: itemProp NULL (localPlayer=%p)\n", localPlayer);
                 }
             }
 
