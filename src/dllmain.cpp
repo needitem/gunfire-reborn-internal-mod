@@ -85,8 +85,18 @@ void MainThread(HMODULE hModule) {
     ModLog("[GFR Mod] Ready! Press HOME to open menu\n");
 
     DWORD lastSpeedCheck = 0;
+    DWORD lastDebugLog = GetTickCount();
+    int loopCount = 0;
 
     while (g_Running) {
+        loopCount++;
+        DWORD now = GetTickCount();
+        if (now - lastDebugLog > 5000) {
+            ModLog("[GFR Mod] Loop alive: %d iterations, ImGui=%d, Menu=%d\n",
+                loopCount, g_ImGuiInitialized ? 1 : 0, g_MenuVisible ? 1 : 0);
+            lastDebugLog = now;
+            loopCount = 0;
+        }
         if (GetAsyncKeyState(VK_END) & 1) break;
 
         if (GetAsyncKeyState(VK_F1) & 1) g_SilentAimEnabled = !g_SilentAimEnabled;

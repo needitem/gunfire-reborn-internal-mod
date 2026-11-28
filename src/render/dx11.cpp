@@ -8,6 +8,8 @@
 #include <MinHook.h>
 #include <cstdio>
 
+extern void ModLog(const char* fmt, ...);
+
 ID3D11Device* g_pDevice = nullptr;
 ID3D11DeviceContext* g_pContext = nullptr;
 ID3D11RenderTargetView* g_pRenderTargetView = nullptr;
@@ -64,8 +66,14 @@ void InitImGui(IDXGISwapChain* swapChain) {
 }
 
 HRESULT __stdcall HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
+    static bool firstCall = true;
+    if (firstCall) {
+        ModLog("[GFR Mod] HookedPresent called! swapChain=%p\n", swapChain);
+        firstCall = false;
+    }
     if (!g_ImGuiInitialized) {
         InitImGui(swapChain);
+        ModLog("[GFR Mod] ImGui init result: %s\n", g_ImGuiInitialized ? "OK" : "FAILED");
     }
     
     static bool homeWasPressed = false;
