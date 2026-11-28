@@ -223,7 +223,17 @@ void HookedEnableCtrl(void* thisPtr, void* skill, Vector3* start, Vector3* shows
     if (g_SilentAimEnabled && end) {
         Vector3 targetPos;
         if (GetCachedTarget(&targetPos)) {
+            static int redirectCount = 0;
+            redirectCount++;
+            if (redirectCount <= 5) {
+                printf("[GFR Mod] EnableCtrl REDIRECT #%d: {%.1f,%.1f,%.1f} → {%.1f,%.1f,%.1f}\n",
+                    redirectCount, end->x, end->y, end->z, targetPos.x, targetPos.y, targetPos.z);
+            }
             *end = targetPos;
+        } else {
+            static int missCount = 0;
+            missCount++;
+            if (missCount <= 3) printf("[GFR Mod] EnableCtrl: no target cached\n");
         }
     }
 
@@ -264,6 +274,7 @@ void HookedEnable(void* thisPtr, void* skill, Vector3* start, Vector3* checkstar
     g_OriginalEnable(thisPtr, skill, start, checkstart, end, pierce, distance, finalSpeed,
         targettype, effect, liveTime, traileffect, effectlivetime, radius, flyoverdis);
 }
+
 
 void HookedThrowEnableCtrl(void* thisPtr, void* skill, Vector3* start, Vector3* dir, float speed,
     float radius, Vector3* upForce, void* bounciness, int delayTrigger, bool hitStaticOver,

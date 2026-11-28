@@ -127,9 +127,11 @@ extern GetWarCash_t g_GetWarCash;
 extern SetWarCash_t g_SetWarCash;
 extern GetPlayerProp_t g_GetPlayerPropFunc;
 
-// Aimbot hook target addresses (resolved at runtime)
+// Hook target addresses (resolved at runtime)
 extern void* g_EnableCtrlAddr;
 extern void* g_EnableAddr;
+extern void* g_IsIgnoredamageAddr;
+extern void* g_SetHPAddr;
 
 // Game functions
 bool InitGame();

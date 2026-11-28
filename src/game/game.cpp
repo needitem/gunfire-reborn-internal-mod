@@ -83,6 +83,10 @@ GetWarCash_t g_GetWarCash = nullptr;
 SetWarCash_t g_SetWarCash = nullptr;
 GetPlayerProp_t g_GetPlayerPropFunc = nullptr;
 
+// Godmode hook addresses
+void* g_IsIgnoredamageAddr = nullptr;
+void* g_SetHPAddr = nullptr;
+
 // Godmode methods (file-scope, used only by TickGodmode)
 static Il2CppMethod* g_GetMaxHP = nullptr;
 static Il2CppMethod* g_SetHP = nullptr;
@@ -328,8 +332,12 @@ bool InitGame() {
     g_NewPlayerObject = il2cpp_class_from_name(imgCSharp, "", "NewPlayerObject");
     if (g_NewPlayerObject) {
         g_SetInvincible = il2cpp_class_get_method_from_name(g_NewPlayerObject, "SetInvincible", 1);
-        ModLog("[GFR Mod] NewPlayerObject: SetInvincible=%p\n", (void*)g_SetInvincible);
+        g_IsIgnoredamageAddr = ResolveMethodPtr(imgCSharp, "", "NewPlayerObject", "IsIgnoredamage", 0);
+        ModLog("[GFR Mod] NewPlayerObject: SetInvincible=%p IsIgnoredamage=%p\n", (void*)g_SetInvincible, g_IsIgnoredamageAddr);
     }
+    // set_HP for hooking (prevent HP decrease)
+    g_SetHPAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_HP", 1);
+    ModLog("[GFR Mod] Godmode hooks: set_HP=%p\n", g_SetHPAddr);
 
     // Unity engine function pointers (direct call, not runtime_invoke)
     g_GetPositionInjected = (GetPositionInjected_t)ResolveMethodPtr(imgCore, "UnityEngine", "Transform", "get_position_Injected", 1);
