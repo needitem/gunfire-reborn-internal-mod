@@ -9,32 +9,26 @@
 #include <MinHook.h>
 #include <cstdio>
 
+extern void ModLog(const char* fmt, ...);
+
 bool InstallHooks() {
     if (MH_Initialize() != MH_OK) {
-        printf("[GFR Mod] Failed to initialize MinHook\n");
+        ModLog("[GFR Mod] Failed to initialize MinHook\n");
         return false;
     }
 
-    // All hook addresses are resolved in InitGame() via IL2CPP API
+    int hookCount = 0;
 
     // Aimbot hooks
-    if (!g_EnableCtrlAddr || !g_EnableAddr) {
-        printf("[GFR Mod] Failed to resolve aimbot methods\n");
-        MH_Uninitialize();
-        return false;
+    if (g_EnableCtrlAddr) {
+        if (MH_CreateHook(g_EnableCtrlAddr, (void*)HookedEnableCtrl, (void**)&g_OriginalEnableCtrl) == MH_OK)
+            hookCount++;
+        else ModLog("[GFR Mod] Hook FAIL: EnableCtrl\n");
     }
-
-    if (MH_CreateHook(g_EnableCtrlAddr, (void*)HookedEnableCtrl, (void**)&g_OriginalEnableCtrl) != MH_OK) {
-        printf("[GFR Mod] Failed to create EnableCtrl hook\n");
-        MH_Uninitialize();
-        return false;
-    }
-
-    if (MH_CreateHook(g_EnableAddr, (void*)HookedEnable, (void**)&g_OriginalEnable) != MH_OK) {
-        printf("[GFR Mod] Failed to create Enable hook\n");
-        MH_RemoveHook(g_EnableCtrlAddr);
-        MH_Uninitialize();
-        return false;
+    if (g_EnableAddr) {
+        if (MH_CreateHook(g_EnableAddr, (void*)HookedEnable, (void**)&g_OriginalEnable) == MH_OK)
+            hookCount++;
+        else ModLog("[GFR Mod] Hook FAIL: Enable\n");
     }
 
     // NoRecoil hooks (Sight_logic.Recoil/BulletRecoil removed in game update)
@@ -112,20 +106,18 @@ bool InstallHooks() {
     // Weakness hit hack hooks
     InstallWeaknessHooks();
 
+    ModLog("[GFR Mod] Created %d MinHook hooks, enabling...\n", hookCount);
     if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
-        printf("[GFR Mod] Failed to enable hooks\n");
-        MH_RemoveHook(g_EnableCtrlAddr);
-        MH_RemoveHook(g_EnableAddr);
-        MH_Uninitialize();
-        return false;
+        ModLog("[GFR Mod] WARNING: Failed to enable some hooks\n");
     }
 
     g_HooksInstalled.store(true, std::memory_order_release);
+    ModLog("[GFR Mod] Hooks enabled OK\n");
     return true;
 }
 
 void RemoveHooks() {
-    printf("[GFR Mod] Starting hook removal...\n");
+    ModLog("[GFR Mod] Starting hook removal...\n");
 
     // Signal shutdown first - this stops all hook functions from doing work
     g_ShuttingDown.store(true, std::memory_order_release);
@@ -185,5 +177,5 @@ void RemoveHooks() {
     g_CachedTarget.z = 0;
     ReleaseSRWLockExclusive(&g_TargetLock);
 
-    printf("[GFR Mod] Hooks removed safely\n");
+    ModLog("[GFR Mod] Hooks removed safely\n");
 }

@@ -5,6 +5,8 @@
 #include "../features/weakness_hack.h"
 #include <cstdio>
 
+extern void ModLog(const char* fmt, ...);
+
 // Patch a MethodInfo's methodPointer to redirect all il2cpp calls to our function.
 // This works even for inlined/shared methods where MinHook cannot hook.
 // Returns the original methodPointer (for calling the original) or nullptr on failure.
@@ -12,12 +14,12 @@ static void* PatchMethodPointer(Il2CppImage* img, const char* ns, const char* cl
     if (!img) return nullptr;
     auto klass = il2cpp_class_from_name(img, ns, className);
     if (!klass) {
-        printf("[GFR Mod] PatchMP: class not found: %s.%s\n", ns, className);
+        ModLog("[GFR Mod] PatchMP: class not found: %s.%s\n", ns, className);
         return nullptr;
     }
     auto method = il2cpp_class_get_method_from_name(klass, methodName, paramCount);
     if (!method) {
-        printf("[GFR Mod] PatchMP: method not found: %s.%s.%s(%d)\n", ns, className, methodName, paramCount);
+        ModLog("[GFR Mod] PatchMP: method not found: %s.%s.%s(%d)\n", ns, className, methodName, paramCount);
         return nullptr;
     }
     void** pMethodPtr = (void**)method;
@@ -26,9 +28,9 @@ static void* PatchMethodPointer(Il2CppImage* img, const char* ns, const char* cl
     if (VirtualProtect(pMethodPtr, sizeof(void*), PAGE_READWRITE, &oldProtect)) {
         *pMethodPtr = newFunc;
         VirtualProtect(pMethodPtr, sizeof(void*), oldProtect, &oldProtect);
-        printf("[GFR Mod] PatchMP: %s.%s.%s patched %p -> %p\n", ns, className, methodName, original, newFunc);
+        ModLog("[GFR Mod] PatchMP: %s.%s.%s patched %p -> %p\n", ns, className, methodName, original, newFunc);
     } else {
-        printf("[GFR Mod] PatchMP: VirtualProtect failed for %s.%s.%s\n", ns, className, methodName);
+        ModLog("[GFR Mod] PatchMP: VirtualProtect failed for %s.%s.%s\n", ns, className, methodName);
         return nullptr;
     }
     return original;
@@ -38,17 +40,17 @@ static void* PatchMethodPointer(Il2CppImage* img, const char* ns, const char* cl
 // MethodInfo struct has methodPointer as its first field (offset 0)
 static void* ResolveMethodPtr(Il2CppImage* img, const char* ns, const char* className, const char* methodName, int paramCount) {
     if (!img) {
-        printf("[GFR Mod] Image null for %s.%s\n", ns, className);
+        ModLog("[GFR Mod] Image null for %s.%s\n", ns, className);
         return nullptr;
     }
     auto klass = il2cpp_class_from_name(img, ns, className);
     if (!klass) {
-        printf("[GFR Mod] Class not found: %s.%s\n", ns, className);
+        ModLog("[GFR Mod] Class not found: %s.%s\n", ns, className);
         return nullptr;
     }
     auto method = il2cpp_class_get_method_from_name(klass, methodName, paramCount);
     if (!method) {
-        printf("[GFR Mod] Method not found: %s.%s.%s(%d)\n", ns, className, methodName, paramCount);
+        ModLog("[GFR Mod] Method not found: %s.%s.%s(%d)\n", ns, className, methodName, paramCount);
         return nullptr;
     }
     // Try il2cpp_method_get_pointer first, fallback to reading MethodInfo.methodPointer directly
@@ -61,7 +63,7 @@ static void* ResolveMethodPtr(Il2CppImage* img, const char* ns, const char* clas
         ptr = *(void**)method;
     }
     if (!ptr) {
-        printf("[GFR Mod] Failed to get pointer: %s.%s.%s\n", ns, className, methodName);
+        ModLog("[GFR Mod] Failed to get pointer: %s.%s.%s\n", ns, className, methodName);
     }
     return ptr;
 }
@@ -306,15 +308,14 @@ static void DumpAllMetadata() {
     printf("[GFR Mod] Metadata dump complete: %s (%zu classes)\n", dumpPath, classCount);
 }
 
-extern void ModLog(const char* fmt, ...);
-
 bool InitGame() {
     auto imgCSharp = FindImage("Assembly-CSharp");
     auto imgCore = FindImage("UnityEngine.CoreModule");
     if (!imgCSharp || !imgCore) {
-        ModLog("[GFR Mod] InitGame: images not found CSharp=%p Core=%p\n", imgCSharp, imgCore);
+        ModLog("[GFR Mod] InitGame: CRITICAL images not found CSharp=%p Core=%p\n", imgCSharp, imgCore);
         return false;
     }
+    ModLog("[GFR Mod] InitGame: found %zu assemblies\n", (size_t)0);
     ModLog("[GFR Mod] InitGame: images OK CSharp=%p Core=%p\n", imgCSharp, imgCore);
     
     g_NewPlayerManager = il2cpp_class_from_name(imgCSharp, "", "NewPlayerManager");
@@ -367,7 +368,7 @@ bool InitGame() {
     g_OnReloadBulletCallBack = (OnReloadBulletCallBack_t)g_OnReloadBulletCallBackAddr;
     g_OriginalOnReloadBullet = (OnReloadBullet_t)PatchMethodPointer(imgCSharp, "", "HeroAttackCtrl", "OnReloadBullet", 2, (void*)HookedOnReloadBullet);
     g_OnReloadBulletAddr = nullptr;
-    printf("[GFR Mod] Reload: OnReloadBullet(patched)=%p, Callback=%p\n", (void*)g_OriginalOnReloadBullet, g_OnReloadBulletCallBackAddr);
+    ModLog("[GFR Mod] Reload: OnReloadBullet(patched)=%p, Callback=%p\n", (void*)g_OriginalOnReloadBullet, g_OnReloadBulletCallBackAddr);
 
     if (g_DropManager) {
         g_OneGPU = il2cpp_class_get_method_from_name(g_DropManager, "OneGPU", 0);
@@ -463,7 +464,7 @@ bool InitGame() {
     g_SetHPAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_HP", 1);
     g_SetShieldAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Shield", 1);
     g_SetArmorAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Armor", 1);
-    printf("[GFR Mod] Godmode: set_HP=%p set_Shield=%p set_Armor=%p\n", g_SetHPAddr, g_SetShieldAddr, g_SetArmorAddr);
+    ModLog("[GFR Mod] Godmode: set_HP=%p set_Shield=%p set_Armor=%p\n", g_SetHPAddr, g_SetShieldAddr, g_SetArmorAddr);
 
     // Anti-cheat bypass — get_IsReport has proper prologue (MinHook OK)
     g_GetIsReportAddr = ResolveMethodPtr(imgCSharp, "Game", "SecurityManager", "get_IsReport", 0);
@@ -476,13 +477,12 @@ bool InitGame() {
     g_EPOnServerLoginAddr = nullptr;
     g_OriginalEPAddScanRule = (EPAddScanRule_t)PatchMethodPointer(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "AddScanRule", 2, (void*)HookedEPAddScanRule);
     g_EPAddScanRuleAddr = nullptr;
-    printf("[GFR Mod] AntiCheat: IsReport=%p (MinHook), EP methods patched via MethodInfo swap\n", g_GetIsReportAddr);
+    ModLog("[GFR Mod] AntiCheat: IsReport=%p (MinHook), EP methods patched via MethodInfo swap\n", g_GetIsReportAddr);
 
     ModLog("[GFR Mod] InitGame final: GetMonsters=%p GetWeakTrans=%p GetPosition=%p\n",
         (void*)g_GetMonsters, (void*)g_GetWeakTrans, (void*)g_GetPosition);
     if (!g_GetMonsters || !g_GetWeakTrans || !g_GetPosition) {
-        ModLog("[GFR Mod] InitGame FAILED: missing critical methods\n");
-        return false;
+        ModLog("[GFR Mod] InitGame WARNING: some methods missing, continuing anyway\n");
     }
     return true;
 }

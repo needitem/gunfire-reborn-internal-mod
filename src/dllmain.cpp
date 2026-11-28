@@ -70,12 +70,10 @@ void MainThread(HMODULE hModule) {
     }
 
     if (!InstallHooks()) {
-        ModLog("[GFR Mod] Failed to install hooks\n");
-        if (g_LogFile) fclose(g_LogFile);
-        FreeLibraryAndExitThread(hModule, 0);
-        return;
+        ModLog("[GFR Mod] WARNING: Failed to install some hooks, continuing...\n");
+    } else {
+        ModLog("[GFR Mod] Hooks installed OK\n");
     }
-    ModLog("[GFR Mod] Hooks installed OK\n");
     
     if (!InstallDX11Hooks()) {
         ModLog("[GFR Mod] Warning: DX11 hooks failed, ESP disabled\n");
