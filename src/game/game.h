@@ -193,8 +193,15 @@ typedef void (*OnReloadBulletCallBack_t)(void* thisPtr, int weaponid, bool flag)
 extern OnReloadBulletCallBack_t g_OnReloadBulletCallBack;
 extern void* g_OnReloadBulletCallBackAddr;
 
-// Godmode hook - NewPlayerObject.IsIgnoredamage
-typedef bool (*IsIgnoredamage_t)(void* thisPtr, const void* method);
-extern IsIgnoredamage_t g_OriginalIsIgnoredamage;
-extern void* g_IsIgnoredamageAddr;
-bool HookedIsIgnoredamage(void* thisPtr, const void* method);
+// Godmode hooks - PlayerProp.set_HP/set_Shield/set_Armor
+// IsIgnoredamage is inlined (no function prologue at RVA), so we hook the property setters instead
+typedef void (*SetPropInt64_t)(void* thisPtr, int64_t value, const void* method);
+extern SetPropInt64_t g_OriginalSetHP;
+extern SetPropInt64_t g_OriginalSetShield;
+extern SetPropInt64_t g_OriginalSetArmor;
+extern void* g_SetHPAddr;
+extern void* g_SetShieldAddr;
+extern void* g_SetArmorAddr;
+void HookedSetHP(void* thisPtr, int64_t value, const void* method);
+void HookedSetShield(void* thisPtr, int64_t value, const void* method);
+void HookedSetArmor(void* thisPtr, int64_t value, const void* method);

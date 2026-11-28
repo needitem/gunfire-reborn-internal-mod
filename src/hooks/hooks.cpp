@@ -87,9 +87,15 @@ bool InstallHooks() {
         MH_CreateHook(g_ReturnNocdAddr, (void*)HookedReturnNocd, (void**)&g_OriginalReturnNocd);
     }
 
-    // Godmode hook
-    if (g_IsIgnoredamageAddr) {
-        MH_CreateHook(g_IsIgnoredamageAddr, (void*)HookedIsIgnoredamage, (void**)&g_OriginalIsIgnoredamage);
+    // Godmode hooks - block HP/Shield/Armor reduction
+    if (g_SetHPAddr) {
+        MH_CreateHook(g_SetHPAddr, (void*)HookedSetHP, (void**)&g_OriginalSetHP);
+    }
+    if (g_SetShieldAddr) {
+        MH_CreateHook(g_SetShieldAddr, (void*)HookedSetShield, (void**)&g_OriginalSetShield);
+    }
+    if (g_SetArmorAddr) {
+        MH_CreateHook(g_SetArmorAddr, (void*)HookedSetArmor, (void**)&g_OriginalSetArmor);
     }
 
     // Weakness hit hack hooks
@@ -139,7 +145,9 @@ void RemoveHooks() {
     if (g_SetCurPFBulletAddr) MH_RemoveHook(g_SetCurPFBulletAddr);
     if (g_OnReloadBulletAddr) MH_RemoveHook(g_OnReloadBulletAddr);
     if (g_ReturnNocdAddr) MH_RemoveHook(g_ReturnNocdAddr);
-    if (g_IsIgnoredamageAddr) MH_RemoveHook(g_IsIgnoredamageAddr);
+    if (g_SetHPAddr) MH_RemoveHook(g_SetHPAddr);
+    if (g_SetShieldAddr) MH_RemoveHook(g_SetShieldAddr);
+    if (g_SetArmorAddr) MH_RemoveHook(g_SetArmorAddr);
 
     // Weakness hooks
     RemoveWeaknessHooks();

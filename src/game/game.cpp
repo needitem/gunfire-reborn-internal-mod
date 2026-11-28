@@ -114,9 +114,13 @@ void* g_OnReloadBulletAddr = nullptr;
 OnReloadBulletCallBack_t g_OnReloadBulletCallBack = nullptr;
 void* g_OnReloadBulletCallBackAddr = nullptr;
 
-// Godmode hook
-IsIgnoredamage_t g_OriginalIsIgnoredamage = nullptr;
-void* g_IsIgnoredamageAddr = nullptr;
+// Godmode hooks - property setters
+SetPropInt64_t g_OriginalSetHP = nullptr;
+SetPropInt64_t g_OriginalSetShield = nullptr;
+SetPropInt64_t g_OriginalSetArmor = nullptr;
+void* g_SetHPAddr = nullptr;
+void* g_SetShieldAddr = nullptr;
+void* g_SetArmorAddr = nullptr;
 
 // ========== COMPREHENSIVE METADATA DUMPER ==========
 // Dumps ALL classes, methods, and fields from Assembly-CSharp to a file
@@ -379,9 +383,11 @@ bool InitGame() {
         g_SpecialWeaknessString = il2cpp_string_new("Monster_SpecialWeakness");
     }
 
-    // Godmode - hook NewPlayerObject.IsIgnoredamage to ignore all damage
-    g_IsIgnoredamageAddr = ResolveMethodPtr(imgCSharp, "", "NewPlayerObject", "IsIgnoredamage", 0);
-    printf("[GFR Mod] Godmode: IsIgnoredamage=%p\n", g_IsIgnoredamageAddr);
+    // Godmode - hook PlayerProp setters to block HP/Shield/Armor reduction
+    g_SetHPAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_HP", 1);
+    g_SetShieldAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Shield", 1);
+    g_SetArmorAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Armor", 1);
+    printf("[GFR Mod] Godmode: set_HP=%p set_Shield=%p set_Armor=%p\n", g_SetHPAddr, g_SetShieldAddr, g_SetArmorAddr);
 
     return g_GetMonsters && g_GetWeakTrans && g_GetPosition;
 }
@@ -637,9 +643,23 @@ bool HookedOnReloadBullet(void* thisPtr, int weaponid, void* reason) {
     return g_OriginalOnReloadBullet ? g_OriginalOnReloadBullet(thisPtr, weaponid, reason) : false;
 }
 
-bool HookedIsIgnoredamage(void* thisPtr, const void* method) {
-    if (g_MaxDefense) {
-        return true;
+void HookedSetHP(void* thisPtr, int64_t value, const void* method) {
+    if (g_MaxDefense && g_OriginalSetHP) {
+        return;
     }
-    return g_OriginalIsIgnoredamage ? g_OriginalIsIgnoredamage(thisPtr, method) : false;
+    if (g_OriginalSetHP) g_OriginalSetHP(thisPtr, value, method);
+}
+
+void HookedSetShield(void* thisPtr, int64_t value, const void* method) {
+    if (g_MaxDefense && g_OriginalSetShield) {
+        return;
+    }
+    if (g_OriginalSetShield) g_OriginalSetShield(thisPtr, value, method);
+}
+
+void HookedSetArmor(void* thisPtr, int64_t value, const void* method) {
+    if (g_MaxDefense && g_OriginalSetArmor) {
+        return;
+    }
+    if (g_OriginalSetArmor) g_OriginalSetArmor(thisPtr, value, method);
 }
