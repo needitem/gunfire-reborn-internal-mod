@@ -103,7 +103,7 @@ void MainThread(HMODULE hModule) {
         
         if (GetAsyncKeyState(VK_F2) & 1) {
             g_InfiniteAmmo = !g_InfiniteAmmo;
-            // Handled by HookedGetNoCostBullet hook
+
         }
 
         if (GetAsyncKeyState(VK_F3) & 1) {
@@ -148,6 +148,11 @@ void MainThread(HMODULE hModule) {
                 if (curSpeed != g_BoostedSpeed) {
                     SetPlayerSpeed(localPlayer, g_BoostedSpeed);
                 }
+            }
+
+            // Godmode: freeze HP/Shield/Armor at max every tick
+            if (g_MaxDefense && localPlayer) {
+                TickGodmode(localPlayer);
             }
 
             // Keep both normal ammo and perform ammo full while infinite ammo is enabled.
