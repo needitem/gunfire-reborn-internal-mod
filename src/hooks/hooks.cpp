@@ -53,16 +53,10 @@ bool InstallHooks() {
         MH_CreateHook(g_GetCurBulletTraceRadiusAddr, (void*)HookedGetCurBulletTraceRadius, (void**)&g_OriginalGetCurBulletTraceRadius);
     }
 
-    // Infinite ammo hooks
-    if (g_GetCurBullet) {
-        g_GetCurBulletAddr = il2cpp_method_get_pointer ? il2cpp_method_get_pointer(g_GetCurBullet) : nullptr;
-        if (!g_GetCurBulletAddr) {
-            // Fallback: MethodInfo.methodPointer at offset 0
-            g_GetCurBulletAddr = *(void**)g_GetCurBullet;
-        }
-        if (g_GetCurBulletAddr) {
-            MH_CreateHook(g_GetCurBulletAddr, (void*)HookedGetCurBullet, (void**)&g_OriginalGetCurBullet);
-        }
+    // Infinite ammo hooks (get_CurBullet, bullet setters, GetNoCostBullet, OnReloadBullet
+    // are all patched via PatchMethodPointer in InitGame — only proceed if addr is non-null)
+    if (g_GetCurBulletAddr) {
+        MH_CreateHook(g_GetCurBulletAddr, (void*)HookedGetCurBullet, (void**)&g_OriginalGetCurBullet);
     }
     if (g_GetNoCostBulletAddr) {
         MH_CreateHook(g_GetNoCostBulletAddr, (void*)HookedGetNoCostBullet, (void**)&g_OriginalGetNoCostBullet);

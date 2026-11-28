@@ -172,35 +172,12 @@ void HookedCartoonDataPacketSkillRay(void* thisPtr, void* basenet, void* lsthit)
 }
 
 bool InstallWeaknessHooks() {
-    if (!g_CartoonDataSetSkilllRayAddr || !g_CartoonDataPacketSkillRayAddr || !g_SClientHitInfoCtorAddr) {
-        printf("[GFR Mod] Weakness hack addresses not initialized\n");
-        return false;
-    }
-    
-    if (MH_CreateHook(g_SClientHitInfoCtorAddr, (void*)HookedSClientHitInfoCtor,
-                      (void**)&g_OriginalSClientHitInfoCtor) != MH_OK) {
-        printf("[GFR Mod] Failed to create SClientHitInfoCtor hook\n");
-        return false;
-    }
-    
-    if (MH_CreateHook(g_CartoonDataSetSkilllRayAddr, (void*)HookedCartoonDataSetSkilllRay,
-                      (void**)&g_OriginalCartoonDataSetSkilllRay) != MH_OK) {
-        printf("[GFR Mod] Failed to create CartoonDataSetSkilllRay hook\n");
-        return false;
-    }
-    
-    if (MH_CreateHook(g_CartoonDataPacketSkillRayAddr, (void*)HookedCartoonDataPacketSkillRay,
-                      (void**)&g_OriginalCartoonDataPacketSkillRay) != MH_OK) {
-        printf("[GFR Mod] Failed to create CartoonDataPacketSkillRay hook\n");
-        return false;
-    }
-    
-    printf("[GFR Mod] Weakness hooks installed\n");
-    return true;
+    // All weakness hooks are now installed via PatchMethodPointer in InitGame()
+    printf("[GFR Mod] Weakness hooks: using MethodInfo pointer swap (installed in InitGame)\n");
+    return g_OriginalSClientHitInfoCtor && g_OriginalCartoonDataSetSkilllRay && g_OriginalCartoonDataPacketSkillRay;
 }
 
 void RemoveWeaknessHooks() {
-    if (g_SClientHitInfoCtorAddr) MH_RemoveHook(g_SClientHitInfoCtorAddr);
-    if (g_CartoonDataSetSkilllRayAddr) MH_RemoveHook(g_CartoonDataSetSkilllRayAddr);
-    if (g_CartoonDataPacketSkillRayAddr) MH_RemoveHook(g_CartoonDataPacketSkillRayAddr);
+    // PatchMethodPointer hooks cannot be cleanly removed at runtime —
+    // the MethodInfo pointers stay patched. This is fine for DLL unload.
 }

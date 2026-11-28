@@ -2,7 +2,37 @@
 #include "../features/norecoil.h"
 #include "../features/aimbot.h"
 #include "../features/settings.h"
+#include "../features/weakness_hack.h"
 #include <cstdio>
+
+// Patch a MethodInfo's methodPointer to redirect all il2cpp calls to our function.
+// This works even for inlined/shared methods where MinHook cannot hook.
+// Returns the original methodPointer (for calling the original) or nullptr on failure.
+static void* PatchMethodPointer(Il2CppImage* img, const char* ns, const char* className, const char* methodName, int paramCount, void* newFunc) {
+    if (!img) return nullptr;
+    auto klass = il2cpp_class_from_name(img, ns, className);
+    if (!klass) {
+        printf("[GFR Mod] PatchMP: class not found: %s.%s\n", ns, className);
+        return nullptr;
+    }
+    auto method = il2cpp_class_get_method_from_name(klass, methodName, paramCount);
+    if (!method) {
+        printf("[GFR Mod] PatchMP: method not found: %s.%s.%s(%d)\n", ns, className, methodName, paramCount);
+        return nullptr;
+    }
+    void** pMethodPtr = (void**)method;
+    void* original = *pMethodPtr;
+    DWORD oldProtect;
+    if (VirtualProtect(pMethodPtr, sizeof(void*), PAGE_READWRITE, &oldProtect)) {
+        *pMethodPtr = newFunc;
+        VirtualProtect(pMethodPtr, sizeof(void*), oldProtect, &oldProtect);
+        printf("[GFR Mod] PatchMP: %s.%s.%s patched %p -> %p\n", ns, className, methodName, original, newFunc);
+    } else {
+        printf("[GFR Mod] PatchMP: VirtualProtect failed for %s.%s.%s\n", ns, className, methodName);
+        return nullptr;
+    }
+    return original;
+}
 
 // Helper: resolve a method's native pointer via IL2CPP API
 // MethodInfo struct has methodPointer as its first field (offset 0)
@@ -298,9 +328,16 @@ bool InitGame() {
         g_GetMaxPFBullet = il2cpp_class_get_method_from_name(g_NewItemProp, "get_MaxPFBullet", 0);
         g_GetCurPFBullet = il2cpp_class_get_method_from_name(g_NewItemProp, "get_CurPFBullet", 0);
         g_SetCurPFBullet = il2cpp_class_get_method_from_name(g_NewItemProp, "set_CurPFBullet", 1);
-        g_SetCurBulletAddr = ResolveMethodPtr(imgCSharp, "", "NewItemProp", "set_CurBullet", 1);
-        g_SetClientCurBulletAddr = ResolveMethodPtr(imgCSharp, "", "NewItemProp", "set_ClientCurBullet", 1);
-        g_SetCurPFBulletAddr = ResolveMethodPtr(imgCSharp, "", "NewItemProp", "set_CurPFBullet", 1);
+
+        // All bullet setters/getters are inlined — use MethodInfo pointer swap
+        g_OriginalSetCurBullet = (SetBulletValue_t)PatchMethodPointer(imgCSharp, "", "NewItemProp", "set_CurBullet", 1, (void*)HookedSetCurBullet);
+        g_SetCurBulletAddr = nullptr;
+        g_OriginalSetClientCurBullet = (SetBulletValue_t)PatchMethodPointer(imgCSharp, "", "NewItemProp", "set_ClientCurBullet", 1, (void*)HookedSetClientCurBullet);
+        g_SetClientCurBulletAddr = nullptr;
+        g_OriginalSetCurPFBullet = (SetBulletValue_t)PatchMethodPointer(imgCSharp, "", "NewItemProp", "set_CurPFBullet", 1, (void*)HookedSetCurPFBullet);
+        g_SetCurPFBulletAddr = nullptr;
+        g_OriginalGetCurBullet = (GetIntFunc_t)PatchMethodPointer(imgCSharp, "", "NewItemProp", "get_CurBullet", 0, (void*)HookedGetCurBullet);
+        g_GetCurBulletAddr = nullptr;
     }
     
     if (g_PlayerProp) {
@@ -310,11 +347,12 @@ bool InitGame() {
         g_SetJumpHeight = il2cpp_class_get_method_from_name(g_PlayerProp, "set_JumpHeight", 1);
     }
 
-    // Reload completion hook (used by infinite ammo)
-    g_OnReloadBulletAddr = ResolveMethodPtr(imgCSharp, "", "HeroAttackCtrl", "OnReloadBullet", 2);
+    // Reload completion hook (inlined — use MethodInfo pointer swap)
     g_OnReloadBulletCallBackAddr = ResolveMethodPtr(imgCSharp, "", "HeroAttackCtrl", "OnReloadBulletCallBack", 2);
     g_OnReloadBulletCallBack = (OnReloadBulletCallBack_t)g_OnReloadBulletCallBackAddr;
-    printf("[GFR Mod] Reload: OnReloadBullet=%p, Callback=%p\n", g_OnReloadBulletAddr, g_OnReloadBulletCallBackAddr);
+    g_OriginalOnReloadBullet = (OnReloadBullet_t)PatchMethodPointer(imgCSharp, "", "HeroAttackCtrl", "OnReloadBullet", 2, (void*)HookedOnReloadBullet);
+    g_OnReloadBulletAddr = nullptr;
+    printf("[GFR Mod] Reload: OnReloadBullet(patched)=%p, Callback=%p\n", (void*)g_OriginalOnReloadBullet, g_OnReloadBulletCallBackAddr);
 
     if (g_DropManager) {
         g_OneGPU = il2cpp_class_get_method_from_name(g_DropManager, "OneGPU", 0);
@@ -345,11 +383,13 @@ bool InitGame() {
         g_PlayerDictField = il2cpp_class_get_field_from_name(g_NewPlayerManager, "PlayerDict");
     }
 
-    // GMStateManager - hook GetNoCostBullet for infinite ammo, returnNocd for no cooldown
+    // GMStateManager - patch inlined methods via MethodInfo pointer swap
     g_GMStateManager = il2cpp_class_from_name(imgCSharp, "", "GMStateManager");
     if (g_GMStateManager) {
-        g_GetNoCostBulletAddr = ResolveMethodPtr(imgCSharp, "", "GMStateManager", "GetNoCostBullet", 0);
-        g_ReturnNocdAddr = ResolveMethodPtr(imgCSharp, "", "GMStateManager", "returnNocd", 0);
+        g_OriginalGetNoCostBullet = (GetNoCostBullet_t)PatchMethodPointer(imgCSharp, "", "GMStateManager", "GetNoCostBullet", 0, (void*)HookedGetNoCostBullet);
+        g_OriginalReturnNocd = (ReturnNocd_t)PatchMethodPointer(imgCSharp, "", "GMStateManager", "returnNocd", 0, (void*)HookedReturnNocd);
+        g_GetNoCostBulletAddr = nullptr;
+        g_ReturnNocdAddr = nullptr;
     }
 
     // --- Resolve all method pointers at runtime via IL2CPP API (no hardcoded RVAs) ---
@@ -376,18 +416,24 @@ bool InitGame() {
     g_ThrowEnableCtrlAddr = nullptr;
     g_ParabolaEnableCtrlAddr = nullptr;
 
-    // NoRecoil (Sight_logic.Recoil and BulletRecoil removed in game update)
-    g_CameraCtrlRecoilAddr = ResolveMethodPtr(imgCSharp, "", "CameraCtrl", "Recoil", 0);
-    g_WeaponMotionCtrlApplyRecoilAddr = ResolveMethodPtr(imgCSharp, "", "WeaponMotionCtrl", "ApplyRecoil", 0);
+    // NoRecoil (inlined — use MethodInfo pointer swap)
+    g_OriginalCameraCtrlRecoil = (RecoilFunc_t)PatchMethodPointer(imgCSharp, "", "CameraCtrl", "Recoil", 0, (void*)HookedCameraCtrlRecoil);
+    g_CameraCtrlRecoilAddr = nullptr;
+    g_OriginalWeaponMotionCtrlApplyRecoil = (RecoilFunc_t)PatchMethodPointer(imgCSharp, "", "WeaponMotionCtrl", "ApplyRecoil", 0, (void*)HookedWeaponMotionCtrlApplyRecoil);
+    g_WeaponMotionCtrlApplyRecoilAddr = nullptr;
 
-    // NoSpread - resolve SightData getters (functional equivalent)
-    g_GetCurDisAddr = ResolveMethodPtr(imgCSharp, "", "SightData", "get_CurPosDis", 0);
+    // NoSpread - get_CurPosDis is inlined, use pointer swap; get_BulletTrackRadius has prologue, use MinHook
+    g_OriginalGetCurDis = (GetFloatFunc_t)PatchMethodPointer(imgCSharp, "", "SightData", "get_CurPosDis", 0, (void*)HookedGetCurDis);
+    g_GetCurDisAddr = nullptr;
     g_GetCurBulletTraceRadiusAddr = ResolveMethodPtr(imgCSharp, "", "SightData", "get_BulletTrackRadius", 0);
 
-    // Weakness hit hack
-    g_CartoonDataSetSkilllRayAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "CartoonData", "SetSkilllRay", 1);
-    g_CartoonDataPacketSkillRayAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "CartoonData", "PacketSkillRay", 2);
-    g_SClientHitInfoCtorAddr = ResolveMethodPtr(imgCSharp, "SkillBolt", "SClientHitInfo", ".ctor", 10);
+    // Weakness hit hack (inlined — use MethodInfo pointer swap)
+    g_OriginalCartoonDataSetSkilllRay = (CartoonDataSetSkilllRay_t)PatchMethodPointer(imgCSharp, "SkillBolt", "CartoonData", "SetSkilllRay", 1, (void*)HookedCartoonDataSetSkilllRay);
+    g_CartoonDataSetSkilllRayAddr = nullptr;
+    g_OriginalCartoonDataPacketSkillRay = (CartoonDataPacketSkillRay_t)PatchMethodPointer(imgCSharp, "SkillBolt", "CartoonData", "PacketSkillRay", 2, (void*)HookedCartoonDataPacketSkillRay);
+    g_CartoonDataPacketSkillRayAddr = nullptr;
+    g_OriginalSClientHitInfoCtor = (SClientHitInfoCtor_t)PatchMethodPointer(imgCSharp, "SkillBolt", "SClientHitInfo", ".ctor", 10, (void*)HookedSClientHitInfoCtor);
+    g_SClientHitInfoCtorAddr = nullptr;
 
     // Create weakness strings using il2cpp_string_new
     if (il2cpp_string_new) {
@@ -401,14 +447,18 @@ bool InitGame() {
     g_SetArmorAddr = ResolveMethodPtr(imgCSharp, "", "PlayerProp", "set_Armor", 1);
     printf("[GFR Mod] Godmode: set_HP=%p set_Shield=%p set_Armor=%p\n", g_SetHPAddr, g_SetShieldAddr, g_SetArmorAddr);
 
-    // Anti-cheat bypass
+    // Anti-cheat bypass — get_IsReport has proper prologue (MinHook OK)
     g_GetIsReportAddr = ResolveMethodPtr(imgCSharp, "Game", "SecurityManager", "get_IsReport", 0);
-    g_EPInitAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "Init", 2);
-    g_EPLoginInAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "LoginIn", 0);
-    g_EPOnServerLoginAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "OnServerLogin", 0);
-    g_EPAddScanRuleAddr = ResolveMethodPtr(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "AddScanRule", 2);
-    printf("[GFR Mod] AntiCheat: IsReport=%p EPInit=%p EPLogin=%p EPServerLogin=%p EPScanRule=%p\n",
-           g_GetIsReportAddr, g_EPInitAddr, g_EPLoginInAddr, g_EPOnServerLoginAddr, g_EPAddScanRuleAddr);
+    // EPStableManager methods are all inlined — use MethodInfo pointer swap
+    g_OriginalEPInit = (EPInit_t)PatchMethodPointer(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "Init", 2, (void*)HookedEPInit);
+    g_EPInitAddr = nullptr;
+    g_OriginalEPLoginIn = (EPVoidMethod_t)PatchMethodPointer(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "LoginIn", 0, (void*)HookedEPLoginIn);
+    g_EPLoginInAddr = nullptr;
+    g_OriginalEPOnServerLogin = (EPVoidMethod_t)PatchMethodPointer(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "OnServerLogin", 0, (void*)HookedEPOnServerLogin);
+    g_EPOnServerLoginAddr = nullptr;
+    g_OriginalEPAddScanRule = (EPAddScanRule_t)PatchMethodPointer(imgCSharp, "DYPublic.Supportmgr", "EPStableManager", "AddScanRule", 2, (void*)HookedEPAddScanRule);
+    g_EPAddScanRuleAddr = nullptr;
+    printf("[GFR Mod] AntiCheat: IsReport=%p (MinHook), EP methods patched via MethodInfo swap\n", g_GetIsReportAddr);
 
     return g_GetMonsters && g_GetWeakTrans && g_GetPosition;
 }
