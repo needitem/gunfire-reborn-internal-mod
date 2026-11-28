@@ -167,7 +167,7 @@ void* GetBestWeaknessTrans(void* bodyPartCom);
 
 // Weakness hit hack types
 typedef void (*CartoonDataSetSkilllRay_t)(void* thisPtr, void* rayHit);
-typedef void (*CartoonDataPacketSkillRay_t)(void* thisPtr, void* lsthit);
+typedef void (*CartoonDataPacketSkillRay_t)(void* thisPtr, void* basenet, void* lsthit);
 typedef void (*SClientHitInfoCtor_t)(void* thisPtr, int vitid, void* luago, void* tran, bool islife,
     Vector3* hitPos, Vector3* hitNormal, void* hitTrans, Vector3* hforward, void* hpart, void* spart);
 
@@ -183,12 +183,12 @@ extern void* g_WeaknessString;
 extern void* g_SpecialWeaknessString;
 
 // Reload hook - HeroAttackCtrl.OnReloadBullet
-typedef bool (*OnReloadBullet_t)(void* thisPtr, int weaponid, int reason);
+typedef bool (*OnReloadBullet_t)(void* thisPtr, int weaponid, void* reason);
 extern OnReloadBullet_t g_OriginalOnReloadBullet;
 extern void* g_OnReloadBulletAddr;
-bool HookedOnReloadBullet(void* thisPtr, int weaponid, int reason);
+bool HookedOnReloadBullet(void* thisPtr, int weaponid, void* reason);
 
 // Reload callback used by infinite ammo
-typedef void (*OnReloadBulletCallBack_t)(void* thisPtr, int weaponid, int flag);
+typedef void (*OnReloadBulletCallBack_t)(void* thisPtr, int weaponid, bool flag);
 extern OnReloadBulletCallBack_t g_OnReloadBulletCallBack;
 extern void* g_OnReloadBulletCallBackAddr;

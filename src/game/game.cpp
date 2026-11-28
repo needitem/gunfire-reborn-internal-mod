@@ -621,11 +621,11 @@ bool HookedReturnNocd(void* thisPtr, const void* method) {
 }
 
 // HeroAttackCtrl.OnReloadBullet - integrated into infinite ammo
-bool HookedOnReloadBullet(void* thisPtr, int weaponid, int reason) {
+bool HookedOnReloadBullet(void* thisPtr, int weaponid, void* reason) {
     if (g_InfiniteAmmo) {
         // Call callback immediately to complete reload.
         if (g_OnReloadBulletCallBack) {
-            g_OnReloadBulletCallBack(thisPtr, weaponid, 1);
+            g_OnReloadBulletCallBack(thisPtr, weaponid, true);
         }
         return true;
     }

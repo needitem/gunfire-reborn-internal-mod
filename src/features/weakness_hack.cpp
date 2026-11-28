@@ -136,10 +136,10 @@ void HookedCartoonDataSetSkilllRay(void* thisPtr, void* rayHit) {
 }
 
 // CartoonData.PacketSkillRay hook
-void HookedCartoonDataPacketSkillRay(void* thisPtr, void* lsthit) {
+void HookedCartoonDataPacketSkillRay(void* thisPtr, void* basenet, void* lsthit) {
     if (g_ShuttingDown.load(std::memory_order_acquire) || !g_HooksInstalled.load(std::memory_order_acquire)) {
         if (g_OriginalCartoonDataPacketSkillRay) {
-            g_OriginalCartoonDataPacketSkillRay(thisPtr, lsthit);
+            g_OriginalCartoonDataPacketSkillRay(thisPtr, basenet, lsthit);
         }
         return;
     }
@@ -167,7 +167,7 @@ void HookedCartoonDataPacketSkillRay(void* thisPtr, void* lsthit) {
     }
     
     if (g_OriginalCartoonDataPacketSkillRay) {
-        g_OriginalCartoonDataPacketSkillRay(thisPtr, lsthit);
+        g_OriginalCartoonDataPacketSkillRay(thisPtr, basenet, lsthit);
     }
 }
 
