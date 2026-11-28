@@ -84,6 +84,7 @@ void MainThread(HMODULE hModule) {
         if (GetAsyncKeyState(VK_F4) & 1) g_NoRecoil = !g_NoRecoil;
         if (GetAsyncKeyState(VK_F5) & 1) g_NoSpread = !g_NoSpread;
         if (GetAsyncKeyState(VK_F6) & 1) g_FastBullet = !g_FastBullet;
+        if (GetAsyncKeyState(VK_F7) & 1) g_MaxDefense = !g_MaxDefense;
         if (GetAsyncKeyState(VK_F10) & 1) g_WeaknessHack = !g_WeaknessHack;
         if (GetAsyncKeyState(VK_F11) & 1) g_NoCooldown = !g_NoCooldown;
 

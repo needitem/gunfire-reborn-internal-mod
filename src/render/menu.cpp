@@ -30,6 +30,10 @@ void RenderMenu() {
     ImGui::Checkbox("No Spread [F5]", &g_NoSpread);
 
     ImGui::Separator();
+    ImGui::Text("=== Defense ===");
+    ImGui::Checkbox("Godmode [F7]", &g_MaxDefense);
+
+    ImGui::Separator();
     ImGui::Text("=== Resources ===");
     ImGui::Checkbox("Infinite Ammo [F2]", &g_InfiniteAmmo);
     ImGui::Checkbox("No Cooldown [F11]", &g_NoCooldown);

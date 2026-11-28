@@ -114,6 +114,10 @@ void* g_OnReloadBulletAddr = nullptr;
 OnReloadBulletCallBack_t g_OnReloadBulletCallBack = nullptr;
 void* g_OnReloadBulletCallBackAddr = nullptr;
 
+// Godmode hook
+IsIgnoredamage_t g_OriginalIsIgnoredamage = nullptr;
+void* g_IsIgnoredamageAddr = nullptr;
+
 // ========== COMPREHENSIVE METADATA DUMPER ==========
 // Dumps ALL classes, methods, and fields from Assembly-CSharp to a file
 
@@ -375,8 +379,9 @@ bool InitGame() {
         g_SpecialWeaknessString = il2cpp_string_new("Monster_SpecialWeakness");
     }
 
-    // Metadata dump disabled (already completed ??see gfr_metadata_dump.txt)
-    // DumpAllMetadata();
+    // Godmode - hook NewPlayerObject.IsIgnoredamage to ignore all damage
+    g_IsIgnoredamageAddr = ResolveMethodPtr(imgCSharp, "", "NewPlayerObject", "IsIgnoredamage", 0);
+    printf("[GFR Mod] Godmode: IsIgnoredamage=%p\n", g_IsIgnoredamageAddr);
 
     return g_GetMonsters && g_GetWeakTrans && g_GetPosition;
 }
@@ -630,4 +635,11 @@ bool HookedOnReloadBullet(void* thisPtr, int weaponid, void* reason) {
         return true;
     }
     return g_OriginalOnReloadBullet ? g_OriginalOnReloadBullet(thisPtr, weaponid, reason) : false;
+}
+
+bool HookedIsIgnoredamage(void* thisPtr, const void* method) {
+    if (g_MaxDefense) {
+        return true;
+    }
+    return g_OriginalIsIgnoredamage ? g_OriginalIsIgnoredamage(thisPtr, method) : false;
 }

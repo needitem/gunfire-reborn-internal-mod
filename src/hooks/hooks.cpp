@@ -87,6 +87,11 @@ bool InstallHooks() {
         MH_CreateHook(g_ReturnNocdAddr, (void*)HookedReturnNocd, (void**)&g_OriginalReturnNocd);
     }
 
+    // Godmode hook
+    if (g_IsIgnoredamageAddr) {
+        MH_CreateHook(g_IsIgnoredamageAddr, (void*)HookedIsIgnoredamage, (void**)&g_OriginalIsIgnoredamage);
+    }
+
     // Weakness hit hack hooks
     InstallWeaknessHooks();
 
@@ -134,6 +139,7 @@ void RemoveHooks() {
     if (g_SetCurPFBulletAddr) MH_RemoveHook(g_SetCurPFBulletAddr);
     if (g_OnReloadBulletAddr) MH_RemoveHook(g_OnReloadBulletAddr);
     if (g_ReturnNocdAddr) MH_RemoveHook(g_ReturnNocdAddr);
+    if (g_IsIgnoredamageAddr) MH_RemoveHook(g_IsIgnoredamageAddr);
 
     // Weakness hooks
     RemoveWeaknessHooks();
