@@ -43,7 +43,7 @@ enum class State { Pending, Installed, Failed };
 State s_state = State::Pending;
 DWORD s_lastAttempt = 0;
 
-GameHook hkStartDis{ "", "Sight_logic", "GetNewStartDis", 3 };
+GameHook hkUpdate{ "", "Sight_logic", "Update", 0 };
 
 void ForgetHero() {
     s_slots.hp = nullptr;
@@ -51,14 +51,14 @@ void ForgetHero() {
     s_heroDict = nullptr;
 }
 
-float StartDisDetour(void* self, float a, float b, float c, void* method) {
-    hkStartDis.Hit();
+void UpdateDetour(void* self, void* method) {
+    hkUpdate.Hit();
     LONG id = *(int*)((char*)self + s_heroIdOff);
-    if (id != s_heroId) {
+    if (id != 0 && id != s_heroId) {
         ForgetHero();
-        s_heroId = id;
+        InterlockedExchange(&s_heroId, id);
     }
-    return hkStartDis.Orig<float (*)(void*, float, float, float, void*)>()(self, a, b, c, method);
+    hkUpdate.Orig<void (*)(void*, void*)>()(self, method);
 }
 
 // Runs after every successful dict lookup in the logic interpreter, so it must stay cheap.
@@ -432,10 +432,22 @@ void InstallLogicHooks() {
 void Godmode::Init() {
     auto sight = il2::Class(g_ImgCSharp, "", "Sight_logic");
     s_heroIdOff = il2::FieldOffset(sight, "HeroID", s_heroIdOff);
-    AddHook(hkStartDis, &StartDisDetour);
+    AddHook(hkUpdate, &UpdateDetour);
 }
 
 void Godmode::Tick() {
+    if (s_state == State::Installed) {
+        if (s_heroId == 0) {
+            __try {
+                int id = GetMainCtrlId();
+                if (id > 0) {
+                    InterlockedExchange(&s_heroId, id);
+                    ModLog("[GFR Mod] godmode: heroId from MainCtrl = %d\n", id);
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+        return;
+    }
     if (s_state != State::Pending || !g_HooksInstalled.load(std::memory_order_acquire)) return;
     DWORD now = GetTickCount();
     if (now - s_lastAttempt < kInstallRetryMs) return;
