@@ -3,6 +3,7 @@
 #include "../core/log.h"
 #include "../hooks/hooks.h"
 #include <cmath>
+#include <cstring>
 
 namespace {
 constexpr float kMaxAimAngleDeg = 60.0f;
@@ -32,7 +33,21 @@ GameHook hkEnableCtrl{ "SkillBolt", "RayCastCartoon", "EnableCtrl", 16 };
 GameHook hkEnable{ "SkillBolt", "RayCastCartoon", "Enable", 14 };
 
 GameHook hkIsWeakHit{ "SkillBolt", "SkillFunction", "IsWeakHit", 1 };
+GameHook hkCalHitInfo{ "SkillBolt", "SkillFunction", "CTCalHitInfo", 3 };
+GameHook hkDelegateCalHitInfo{ "SkillBolt", "SkillFunction", "CDelegateTCalHitInfo", 2 };
+GameHook hkPartIndex{ "", "Mon_Hit_Part", "GetIndexByPartName", 1 };
+
+constexpr int kWeakPartIndex = 2;
+constexpr int kMaxPartNamesLogged = 8;
+
+Il2CppMethod* s_GetPartNameByIndex = nullptr;
+void* s_weakPartName = nullptr;
+int s_hitPartOff = 0x18;
+int s_hitLifeOff = 0x20;
 volatile LONG s_forcedWeakHits = 0;
+volatile LONG s_naturalWeakHits = 0;
+volatile LONG s_partNameCount = 0;
+char s_partNames[kMaxPartNamesLogged][24] = {};
 
 typedef void (*EnableCtrl_t)(void*, void*, Vector3*, Vector3*, Vector3*, int, float, float, int, void*, float, void*, float, float, float, int, int);
 typedef void (*Enable_t)(void*, void*, Vector3*, Vector3*, Vector3*, int, float, float, int, void*, float, void*, float, float, float);
@@ -124,13 +139,54 @@ void Redirect(Vector3* end) {
     }
 }
 
-// Forwards two register arguments so the detour is correct whether or not the method is static.
-bool IsWeakHitDetour(void* a, void* b) {
+bool IsWeakPart(void* partName) {
+    return hkIsWeakHit.Orig<bool (*)(void*, void*)>()(partName, nullptr);
+}
+
+bool IsWeakHitDetour(void* partName, void* method) {
     hkIsWeakHit.Hit();
-    bool weak = hkIsWeakHit.Orig<bool (*)(void*, void*)>()(a, b);
-    if (weak || !g_AlwaysWeakHit) return weak;
+    return hkIsWeakHit.Orig<bool (*)(void*, void*)>()(partName, method);
+}
+
+// Keeps the first few distinct hit part names for the status log.
+void RememberPartName(void* partName) {
+    if (!partName) return;
+    int len = *(int*)((char*)partName + 0x10);
+    auto chars = (wchar_t*)((char*)partName + 0x14);
+    char name[24] = {};
+    for (int i = 0; i < len && i < 23; i++) name[i] = chars[i] < 0x80 ? (char)chars[i] : '?';
+
+    LONG count = s_partNameCount;
+    if (count >= kMaxPartNamesLogged) return;
+    for (LONG i = 0; i < count; i++)
+        if (strcmp(s_partNames[i], name) == 0) return;
+    LONG slot = InterlockedIncrement(&s_partNameCount) - 1;
+    if (slot < kMaxPartNamesLogged) memcpy(s_partNames[slot], name, sizeof(name));
+}
+
+void ForceWeakHit(void* hitInfo) {
+    if (!hitInfo || !hkIsWeakHit.original) return;
+    void** partName = (void**)((char*)hitInfo + s_hitPartOff);
+    RememberPartName(*partName);
+    if (!*(bool*)((char*)hitInfo + s_hitLifeOff)) return;
+    if (*partName && IsWeakPart(*partName)) { InterlockedIncrement(&s_naturalWeakHits); return; }
+    if (!g_AlwaysWeakHit || !s_weakPartName) return;
+    *partName = s_weakPartName;
     InterlockedIncrement(&s_forcedWeakHits);
-    return true;
+}
+
+// Both builders are static; the extra arguments cover the RaycastHit pointer, the flag and the method.
+template <GameHook& H>
+void* HitInfoDetour(void* a, void* b, void* c, void* d) {
+    H.Hit();
+    void* hitInfo = H.Orig<void* (*)(void*, void*, void*, void*)>()(a, b, c, d);
+    ForceWeakHit(hitInfo);
+    return hitInfo;
+}
+
+int PartIndexDetour(void* partName, void* method) {
+    hkPartIndex.Hit();
+    return hkPartIndex.Orig<int (*)(void*, void*)>()(partName, method);
 }
 
 float BulletSpeed(float speed) {
@@ -164,9 +220,22 @@ void Aimbot::Init() {
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
     AddHook(hkEnable, &EnableDetour);
     AddHook(hkIsWeakHit, &IsWeakHitDetour);
+
+    auto hitInfoClass = il2::Class(g_ImgCSharp, "SkillBolt", "CTHitInfo");
+    s_hitPartOff = il2::FieldOffset(hitInfoClass, "hitpart", s_hitPartOff);
+    s_hitLifeOff = il2::FieldOffset(hitInfoClass, "hitlife", s_hitLifeOff);
+    s_GetPartNameByIndex = il2::Method(il2::Class(g_ImgCSharp, "", "Mon_Hit_Part"), "GetPartNameByIndex", 1);
+    AddHook(hkCalHitInfo, &HitInfoDetour<hkCalHitInfo>);
+    AddHook(hkDelegateCalHitInfo, &HitInfoDetour<hkDelegateCalHitInfo>);
+    AddHook(hkPartIndex, &PartIndexDetour);
 }
 
 void Aimbot::Tick() {
+    if (!s_weakPartName) {
+        int index = kWeakPartIndex;
+        void* args[] = { &index };
+        s_weakPartName = il2::Invoke(s_GetPartNameByIndex, nullptr, args);
+    }
     if (!g_SilentAimEnabled) return;
     Vector3 camPos, camFwd;
     if (!GetCameraRay(camPos, camFwd)) return;
@@ -186,6 +255,8 @@ void Aimbot::LogStatus() {
     ModLog("[GFR Mod] aimbot: monsters=%d weakFound=%d noWeakBone=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
         s_stats.monsters, s_stats.weakFound, s_stats.noWeakBone, s_stats.noWeakPoint, s_stats.outOfFov,
         s_stats.hasTarget ? 1 : 0, s_redirects, s_misses);
-    ModLog("[GFR Mod] weakhit: enabled=%d checks=%ld forced=%ld\n",
-        g_AlwaysWeakHit ? 1 : 0, hkIsWeakHit.calls, s_forcedWeakHits);
+    ModLog("[GFR Mod] weakhit: enabled=%d weakName=%d forced=%ld natural=%ld\n",
+        g_AlwaysWeakHit ? 1 : 0, s_weakPartName ? 1 : 0, s_forcedWeakHits, s_naturalWeakHits);
+    LONG names = s_partNameCount < kMaxPartNamesLogged ? s_partNameCount : kMaxPartNamesLogged;
+    for (LONG i = 0; i < names; i++) ModLog("[GFR Mod] weakhit: part[%ld]=%s\n", i, s_partNames[i]);
 }
