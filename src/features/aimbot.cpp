@@ -14,11 +14,18 @@ struct Target {
 };
 Target s_target = {};
 
-constexpr float kFallbackHeightOffset = 1.2f;
+constexpr uintptr_t kGetWeakTransRVA = 0xda9bc0;
+constexpr uintptr_t kGetCenterTransRVA = 0xda9970;
+
+typedef void* (*GetWeakTrans_t)(void* self, bool isHead);
+typedef void* (*GetCenterTrans_t)(void* self);
+
+GetWeakTrans_t s_GetWeakTrans = nullptr;
+GetCenterTrans_t s_GetCenterTrans = nullptr;
 
 struct ScanStats {
     int monsters, noBodyPart, noWeakPoint, outOfFov, occluded;
-    int weakHit, fallbackHit;
+    int weakHit, centerHit, fieldHit;
     bool hasTarget;
 };
 ScanStats s_stats = {};
@@ -54,13 +61,28 @@ bool GetTarget(Vector3& out) {
     return valid;
 }
 
-void* GetAimTransform(void* bodyPart) {
+void* GetAimTransform(void* bodyPart, ScanStats& stats) {
+    if (s_GetWeakTrans) {
+        __try {
+            void* trans = s_GetWeakTrans(bodyPart, true);
+            if (trans) { stats.weakHit++; return trans; }
+            trans = s_GetWeakTrans(bodyPart, false);
+            if (trans) { stats.weakHit++; return trans; }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    if (s_GetCenterTrans) {
+        __try {
+            void* trans = s_GetCenterTrans(bodyPart);
+            if (trans) { stats.centerHit++; return trans; }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
     void* trans = *(void**)((char*)bodyPart + s_headWeakOff);
-    if (trans) return trans;
+    if (trans) { stats.fieldHit++; return trans; }
     trans = *(void**)((char*)bodyPart + s_selfWeakOff);
-    if (trans) return trans;
+    if (trans) { stats.fieldHit++; return trans; }
     trans = *(void**)((char*)bodyPart + s_headCenterOff);
-    return trans;
+    if (trans) { stats.fieldHit++; return trans; }
+    return nullptr;
 }
 
 void Scan(const Vector3& camPos, const Vector3& camFwd) {
@@ -89,20 +111,9 @@ void Scan(const Vector3& camPos, const Vector3& camFwd) {
         if (!bodyPart) { stats.noBodyPart++; continue; }
 
         Vector3 pos;
-        void* aimTrans = GetAimTransform(bodyPart);
-        bool usedFallback = false;
-        if (!aimTrans) {
-            auto gameTrans = *(void**)((char*)monster + g_Off.gameTrans);
-            aimTrans = gameTrans;
-            usedFallback = true;
-        }
+        void* aimTrans = GetAimTransform(bodyPart, stats);
+        if (!aimTrans) { stats.noWeakPoint++; continue; }
         if (!GetTransformPosition(aimTrans, pos)) { stats.noWeakPoint++; continue; }
-        if (usedFallback) {
-            pos.y += kFallbackHeightOffset;
-            stats.fallbackHit++;
-        } else {
-            stats.weakHit++;
-        }
 
         Vector3 to = { pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z };
         float dist = sqrtf(to.x * to.x + to.y * to.y + to.z * to.z);
@@ -157,6 +168,13 @@ void EnableDetour(void* self, void* skill, Vector3* start, Vector3* checkStart, 
 }
 
 void Aimbot::Init() {
+    auto base = (uintptr_t)GetModuleHandleA("GameAssembly.dll");
+    if (base) {
+        s_GetWeakTrans = (GetWeakTrans_t)(base + kGetWeakTransRVA);
+        s_GetCenterTrans = (GetCenterTrans_t)(base + kGetCenterTransRVA);
+        ModLog("[GFR Mod] aimbot: GetWeakTrans=%p GetCenterTrans=%p\n", s_GetWeakTrans, s_GetCenterTrans);
+    }
+
     auto bodyPartClass = il2::Class(g_ImgCSharp, "", "OCBodyPart");
     if (bodyPartClass) {
         s_selfWeakOff = il2::FieldOffset(bodyPartClass, "selfWeak", s_selfWeakOff);
@@ -187,7 +205,7 @@ void Aimbot::ClearTarget() {
 }
 
 void Aimbot::LogStatus() {
-    ModLog("[GFR Mod] aimbot: monsters=%d weak=%d fallback=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
-        s_stats.monsters, s_stats.weakHit, s_stats.fallbackHit, s_stats.noWeakPoint, s_stats.outOfFov,
+    ModLog("[GFR Mod] aimbot: monsters=%d weak=%d center=%d field=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
+        s_stats.monsters, s_stats.weakHit, s_stats.centerHit, s_stats.fieldHit, s_stats.noWeakPoint, s_stats.outOfFov,
         s_stats.hasTarget ? 1 : 0, s_redirects, s_misses);
 }
