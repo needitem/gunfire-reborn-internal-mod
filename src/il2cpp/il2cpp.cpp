@@ -124,8 +124,6 @@ int FieldOffset(Il2CppClass* klass, const char* name, int fallback) {
         return fallback;
     }
     int offset = il2cpp_field_get_offset(field);
-    if (offset != fallback)
-        ModLog("[GFR Mod] offset %s.%s moved 0x%x -> 0x%x\n", il2cpp_class_get_name(klass), name, fallback, offset);
     return offset;
 }
 

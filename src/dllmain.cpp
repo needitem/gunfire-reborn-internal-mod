@@ -13,6 +13,7 @@
 
 namespace {
 constexpr DWORD kSpeedCheckIntervalMs = 500;
+constexpr DWORD kSettingsSaveIntervalMs = 1000;
 
 const struct {
     int key;
@@ -47,12 +48,6 @@ void ToggleSpeedBoost() {
     }
 }
 
-void LogCompactStatus() {
-    ModLog("[GFR Mod] aim=%d ammo=%d grenade=%d god=%d norecoil=%d nospread=%d speed=%d weak=%d fast=%d rapid=%d\n",
-        g_SilentAimEnabled, g_InfiniteAmmo, g_InfiniteGrenade, g_MaxDefense, g_NoRecoil, g_NoSpread,
-        g_SpeedBoost, g_AlwaysWeakHit, g_FastBullet, g_RapidFire);
-}
-
 void HandleHotkeys() {
     bool toggled = false;
     for (auto& t : kToggles) {
@@ -63,7 +58,6 @@ void HandleHotkeys() {
         if (Pressed(VK_MBUTTON)) AutoPickup();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
-    if (toggled) LogCompactStatus();
 }
 
 void TickFeatures() {
@@ -121,7 +115,12 @@ void MainThread(HMODULE hModule) {
     char* lastSlash = strrchr(logPath, '\\');
     strcpy(lastSlash ? lastSlash + 1 : logPath, "gfr_mod.log");
     OpenLog(logPath);
-    ModLog("[GFR Mod] MainThread started, log=%s\n", logPath);
+
+    char settingsPath[MAX_PATH];
+    strcpy_s(settingsPath, logPath);
+    char* settingsName = strrchr(settingsPath, '\\');
+    strcpy(settingsName ? settingsName + 1 : settingsPath, "gfr_mod.ini");
+    LoadSettings(settingsPath);
     Sleep(2000);
 
     if (!InitIL2CPP() || !InitGame()) {
@@ -143,13 +142,19 @@ void MainThread(HMODULE hModule) {
     if (!InstallDX11Hooks()) ModLog("[GFR Mod] DX11 hooks failed, menu and ESP disabled\n");
     ModLog("[GFR Mod] Ready! Press HOME to open menu\n");
 
+    DWORD lastSettingsSave = GetTickCount();
     while (g_Running && !Pressed(VK_END)) {
         HandleHotkeys();
         TickFeatures();
+        DWORD now = GetTickCount();
+        if (now - lastSettingsSave >= kSettingsSaveIntervalMs) {
+            lastSettingsSave = now;
+            SaveSettingsIfChanged();
+        }
         Sleep(8);
     }
 
-    ModLog("[GFR Mod] Shutting down...\n");
+    SaveSettingsIfChanged();
     g_ShuttingDown.store(true, std::memory_order_release);
     g_Running = false;
 
@@ -167,7 +172,6 @@ void MainThread(HMODULE hModule) {
         }
     }
 
-    ModLog("[GFR Mod] Cleanup complete\n");
     Sleep(200);
     Unload(hModule, console);
 }

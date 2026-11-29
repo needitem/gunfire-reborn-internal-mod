@@ -333,7 +333,7 @@ void Aimbot::RepeatHeldShot() {
 void Aimbot::Init() {
     auto bodyPartClass = il2::Class(g_ImgCSharp, "", "OCBodyPart");
     s_GetWeakTrans = il2::Method(bodyPartClass, "GetWeakTrans", 3);
-    ModLog("[GFR Mod] aimbot: GetWeakTrans(3) %s\n", s_GetWeakTrans ? "resolved" : "MISSING");
+    if (!s_GetWeakTrans) ModLog("[GFR Mod] aimbot: GetWeakTrans(3) MISSING\n");
 
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
     AddHook(hkEnable, &EnableDetour);
@@ -361,14 +361,3 @@ void Aimbot::ClearTarget() {
     SetTarget(nullptr);
 }
 
-void Aimbot::LogStatus() {
-    ModLog("[GFR Mod] aimbot: monsters=%d weakFound=%d noWeakBone=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
-        s_stats.monsters, s_stats.weakFound, s_stats.noWeakBone, s_stats.noWeakPoint, s_stats.outOfFov,
-        s_stats.hasTarget ? 1 : 0, s_redirects, s_misses);
-    char parts[256] = {};
-    int len = 0;
-    for (int i = 0; i < kMaxPartIndex && len < (int)sizeof(parts) - 16; i++)
-        if (s_partSeen[i]) len += snprintf(parts + len, sizeof(parts) - len, " %d:%ld", i, s_partSeen[i]);
-    ModLog("[GFR Mod] weakhit: enabled=%d forced=%ld | part index hits:%s\n",
-        g_AlwaysWeakHit ? 1 : 0, s_forcedWeakHits, parts);
-}

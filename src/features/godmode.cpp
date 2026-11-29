@@ -29,7 +29,6 @@ constexpr int kGrenadeSlots = 2;
 constexpr int kMaxAttrs = kAttrWindow / sizeof(void*);
 constexpr int kMaxOutside = 128;
 constexpr int kNameLen = 40;
-constexpr int kMaxChangeLogs = 8;
 constexpr int kKeyCache = 4096;
 constexpr int kMaxGrenadeKeys = 128;
 
@@ -390,15 +389,17 @@ void MagazineLookup(void** slot) {
 //                      Random(10000) < InscriptionTypeProb[type][weapon grade]; normal and rare fill the rest
 //   GetRestTypeNum:    Gemini limit is BASE_GEMINI_NUM (+ run bonus); the exclusive limit is the run's
 //                      WarMgr.m_Data['ExclusiveInscription']
-// So five slots, both probabilities at 10000 and an exclusive limit of four give one Gemini and four
-// exclusive inscriptions, as far as the weapon's own exclusive list allows.
-constexpr int kInscriptionCount = 5;
+// So with both probabilities at 10000 and the exclusive limit raised, a weapon rolls one Gemini, then every
+// exclusive inscription its own list allows, and normal or rare ones in the slots left over.
+// The game applies and shows at most five inscriptions on a weapon.
+constexpr int kMaxInscriptionCount = 5;
 constexpr int kInscriptionTypeGemini = 3;
 constexpr int kInscriptionTypeExclusive = 4;
-FakeLong s_inscriptionCount = {};
+// One object per count: weapons keep pointing at the one they were rolled with.
+FakeLong s_inscriptionCounts[kMaxInscriptionCount + 1] = {};
 FakeLong s_certainProb = {};
 FakeLong s_exclusiveLimit = {};
-constexpr int kExclusiveCount = 4;
+
 bool s_resetPending = false;
 struct SavedProb {
     void** slot;
@@ -463,6 +464,11 @@ void PatchInscriptionProbs(void* table) {
     });
 }
 
+int InscriptionCount() {
+    int count = g_InscriptionCount;
+    return count < 0 ? 0 : count > kMaxInscriptionCount ? kMaxInscriptionCount : count;
+}
+
 void InscriptionLookup(void** slot, const char* name) {
     if (!s_longType) return;
     // WarMgr.Query('ExclusiveInscription') reads the run's exclusive limit from the manager's m_Data dict.
@@ -472,8 +478,10 @@ void InscriptionLookup(void** slot, const char* name) {
         ForEachDictEntry(data, [&](void* key, void** limit) {
             char text[kNameLen];
             if (!IsType(key, "str") || !CopyName(key, text) || strcmp(text, "ExclusiveInscription")) return;
-            if (*(void**)((char*)*limit + kObType) != s_longType || LongValue(*limit) >= kExclusiveCount) return;
-            *limit = ConstLong(s_exclusiveLimit, kExclusiveCount);
+            // Every slot after the Gemini one may be exclusive.
+            int wanted = InscriptionCount() - 1;
+            if (*(void**)((char*)*limit + kObType) != s_longType || LongValue(*limit) >= wanted) return;
+            *limit = ConstLong(s_exclusiveLimit, wanted);
         });
         return;
     }
@@ -495,8 +503,8 @@ void InscriptionLookup(void** slot, const char* name) {
         s_resetPending = false;
         void* value = *slot;
         if (!value || *(void**)((char*)value + kObType) != s_longType) return;
-        if (LongValue(value) >= kInscriptionCount) return;
-        *slot = ConstLong(s_inscriptionCount, kInscriptionCount);
+        int count = InscriptionCount();
+        if (LongValue(value) != count) *slot = ConstLong(s_inscriptionCounts[count], count);
     }
 }
 
@@ -550,26 +558,19 @@ bool ReadInt(void** slot, long long& out) {
 
 void TrackAttr(Attr& attr, const char* where) {
     if (!attr.slot) return;
-    bool log = IsInteresting(attr.name);
     long long value = 0;
     if (!ReadInt(attr.slot, value)) {
         if (attr.state == Attr::Unseen) {
             attr.state = Attr::Object;
-            if (log) ModLog("[GFR Mod] logic attr %s %s (not an int)\n", where, attr.name);
         }
         return;
     }
     if (attr.state != Attr::Int) {
         attr.state = Attr::Int;
         attr.last = value;
-        if (log) ModLog("[GFR Mod] logic attr %s %s = %lld\n", where, attr.name, value);
         return;
     }
     if (value == attr.last) return;
-    if (log && attr.changes < kMaxChangeLogs) {
-        attr.changes++;
-        ModLog("[GFR Mod] logic attr %s %s: %lld -> %lld\n", where, attr.name, attr.last, value);
-    }
     attr.last = value;
 }
 
@@ -593,7 +594,6 @@ void PollAttrs() {
             if (s_grenadeAttr[i] == picked[i]) continue;
             s_grenadeAttr[i] = picked[i];
             s_slots.grenade[i] = picked[i] ? picked[i]->slot : nullptr;
-            if (picked[i]) ModLog("[GFR Mod] grenade: protecting hero attr %s\n", picked[i]->name);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
@@ -834,7 +834,6 @@ void InitSyscallStub() {
     memcpy(stub, shellcode, sizeof(shellcode));
 
     s_syscallProtect = (NtProtectVirtualMemory_t)stub;
-    ModLog("[GFR Mod] godmode: direct syscall stub ready, SSN=0x%lx stub=%p\n", ssn, (void*)stub);
 }
 
 bool SyscallProtect(void* addr, size_t len, DWORD newProt, DWORD* oldProt) {
@@ -881,7 +880,6 @@ bool WriteCode(uint8_t* at, const uint8_t* bytes, size_t len, const char* what) 
             memcpy(at, bytes, len);
             SyscallProtect(at, len, old, &old);
             FlushInstructionCache(GetCurrentProcess(), at, len);
-            ModLog("[GFR Mod] godmode: wrote %s via direct syscall\n", what);
             return true;
         }
         ModLog("[GFR Mod] godmode: syscall protect failed for %s, trying fallbacks\n", what);
@@ -979,7 +977,6 @@ void Godmode::Tick() {
                 int id = GetMainCtrlId();
                 if (id > 0) {
                     InterlockedExchange(&s_heroId, id);
-                    ModLog("[GFR Mod] godmode: heroId from MainCtrl = %d\n", id);
                 }
             } __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
@@ -1004,9 +1001,3 @@ void Godmode::Shutdown() {
     RestorePatches();
 }
 
-void Godmode::LogStatus() {
-    const char* state = s_state == State::Installed ? "installed" : s_state == State::Failed ? "FAILED" : "pending";
-    ModLog("[GFR Mod] godmode: %s heroId=%ld hp=%p shield=%p cash=%p gscash=%p blocked=%ld\n",
-        state, s_heroId, (void*)s_found.hp, (void*)s_found.shield,
-        (void*)s_found.warcash, (void*)s_found.gscash, s_slots.blocked);
-}

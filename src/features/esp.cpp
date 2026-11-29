@@ -173,8 +173,7 @@ void ResolveFightTypesFromGame() {
     g_FightTypeRuntime.resolvedFromGame = (resolvedCount > 0);
     if (g_FightTypeRuntime.resolvedFromGame) {
         g_FightTypeRuntime.fallbackLogged = false;
-        ModLog("[GFR Mod] FightType: %d enum values loaded\n", resolvedCount);
-    } else {
+        } else {
         if (!g_FightTypeRuntime.fallbackLogged) {
             ModLog("[GFR Mod] FightType resolver: no enum values loaded, dynamic mapping unavailable\n");
             g_FightTypeRuntime.fallbackLogged = true;
@@ -364,7 +363,6 @@ Il2CppObject* Translate(Il2CppObject* text) {
         auto data = il2::Class(g_ImgCSharp, "DataHelper", "MultilanguageData");
         s_translator.instance = il2::Method(data, "get_Instance", 0);
         s_translator.fromChinese = il2::Method(data, "GetCurTextForChinese", 1);
-        ModLog("[GFR Mod] esp: translator instance=%p lookup=%p\n", (void*)s_translator.instance, (void*)s_translator.fromChinese);
     }
     if (!s_translator.instance || !s_translator.fromChinese) return text;
     auto data = il2::Invoke(s_translator.instance, nullptr);
@@ -511,8 +509,6 @@ void UpdateViewMatrix() {
 DWORD s_lastValidMainCtrl = 0;
 
 namespace {
-constexpr int kMaxNameLogs = 60;
-int s_nameLogs = 0;
 }
 
 namespace {
@@ -680,12 +676,6 @@ void UpdateESPObjects() {
         } else {
             bool answered = false;
             obj.displayName = BuildESPName(playerObj, gameTrans, type, answered);
-            if (s_nameLogs < kMaxNameLogs) {
-                s_nameLogs++;
-                char raw[160] = "?";
-                StringToUtf8(ReadTableName(playerObj), raw, sizeof(raw));
-                ModLog("[GFR Mod] esp: sid=%d class=%d table=%s shown=%s\n", sid, (int)type, raw, obj.displayName.c_str());
-            }
             if (answered) s_nextNames.push_back({ gameTrans, sid, fightType, type, obj.displayName });
         }
 

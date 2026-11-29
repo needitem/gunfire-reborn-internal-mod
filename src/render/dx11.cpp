@@ -75,7 +75,7 @@ void InitImGui(IDXGISwapChain* swapChain) {
     g_OriginalWndProc = (WNDPROC)SetWindowLongPtr(g_GameWindow, GWLP_WNDPROC, (LONG_PTR)HookedWndProc);
     
     g_ImGuiInitialized = true;
-    ModLog("[GFR Mod] ImGui initialized\n");
+    
 }
 
 HRESULT __stdcall HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
@@ -204,7 +204,7 @@ bool InstallDX11Hooks() {
         return false;
     }
     
-    ModLog("[GFR Mod] DX11 hooks installed\n");
+    
     return true;
 }
 

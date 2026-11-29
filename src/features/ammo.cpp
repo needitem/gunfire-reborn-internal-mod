@@ -32,7 +32,6 @@ void Ammo::Init() {
         s_grenadeAmountField = il2cpp_class_get_field_from_name(equip, "m_GrenadeAmount");
         s_grenadeMaxField = il2cpp_class_get_field_from_name(equip, "m_GrenadeMaxAmount");
     }
-    ModLog("[GFR Mod] grenade: static fields amount=%p max=%p\n", s_grenadeAmountField, s_grenadeMaxField);
 }
 
 void Ammo::Tick() {

@@ -23,6 +23,7 @@ extern bool g_AutoFire;
 extern bool g_InfiniteJump;
 extern bool g_UpgradeRelics;
 extern bool g_MaxInscriptions;
+extern int g_InscriptionCount;
 extern int g_FireIntervalMs;
 
 // Cooldown a weapon gets under Rapid Fire: the fixed interval, unless the weapon is already faster.
@@ -36,6 +37,11 @@ extern int g_OriginalSpeed;
 extern int g_BoostedSpeed;
 extern float g_OriginalJumpHeight;
 extern float g_BoostedJumpHeight;
+
+// Menu settings are kept in a text file next to the DLL. Load once at start; SaveSettingsIfChanged is cheap
+// enough to call from the mod loop and writes only when a value differs from the file.
+void LoadSettings(const char* path);
+void SaveSettingsIfChanged();
 
 // Thread safety
 extern std::atomic<bool> g_ShuttingDown;

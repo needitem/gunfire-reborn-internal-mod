@@ -14,7 +14,6 @@ void InfiniteJump::Init() {
         s_jumpCountField = il2cpp_class_get_field_from_name(motion, "JumpCount");
         s_jumpNumsField = il2cpp_class_get_field_from_name(motion, "JumpNums");
     }
-    ModLog("[GFR Mod] jump: static fields count=%p nums=%p\n", s_jumpCountField, s_jumpNumsField);
 }
 
 void InfiniteJump::Tick() {

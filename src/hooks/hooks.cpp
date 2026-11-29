@@ -14,7 +14,6 @@ struct Entry {
 };
 std::vector<Entry> s_hooks;
 DWORD s_modThreadId = 0;
-LONG s_lastTotalCalls = -1;
 }
 
 void AddHookRaw(GameHook& hook, void* detour) {
@@ -68,20 +67,5 @@ void RemoveHooks() {
     Sleep(50);
     MH_Uninitialize();
 
-    ModLog("[GFR Mod] Hooks removed\n");
 }
 
-void LogHookStats() {
-    LONG total = 0;
-    for (auto& e : s_hooks) total += e.hook->calls;
-    if (total == s_lastTotalCalls) return;
-    s_lastTotalCalls = total;
-
-    char line[2048];
-    int len = snprintf(line, sizeof(line), "[GFR Mod] hook calls:");
-    for (auto& e : s_hooks) {
-        if (len >= (int)sizeof(line) - 96) break;
-        len += snprintf(line + len, sizeof(line) - len, " %s.%s=%ld", e.hook->klass, e.hook->method, e.hook->calls);
-    }
-    ModLog("%s\n", line);
-}

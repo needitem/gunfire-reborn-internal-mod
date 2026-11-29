@@ -27,7 +27,6 @@ void AddHook(GameHook& hook, Fn* detour) { AddHookRaw(hook, (void*)detour); }
 
 bool InstallHooks();
 void RemoveHooks();
-void LogHookStats();
 
 void MarkModThread();
 bool IsModThread();

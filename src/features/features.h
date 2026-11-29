@@ -8,7 +8,6 @@ namespace Aimbot {
 void Init();
 void Tick();
 void ClearTarget();
-void LogStatus();
 // Main thread, once per frame: keeps a single-shot weapon firing while the button is held.
 void RepeatHeldShot();
 }
@@ -17,7 +16,6 @@ namespace Godmode {
 void Init();
 void Tick();
 void Shutdown();
-void LogStatus();
 }
 
 namespace Ammo {
