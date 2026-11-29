@@ -86,7 +86,12 @@ void Scan(const Vector3& camPos, const Vector3& camFwd) {
         if (!bodyPart) { stats.noBodyPart++; continue; }
 
         Vector3 pos;
-        if (!GetTransformPosition(GetAimTransform(bodyPart), pos)) { stats.noWeakPoint++; continue; }
+        void* aimTrans = GetAimTransform(bodyPart);
+        if (!aimTrans) {
+            auto gameTrans = *(void**)((char*)monster + g_Off.gameTrans);
+            aimTrans = gameTrans;
+        }
+        if (!GetTransformPosition(aimTrans, pos)) { stats.noWeakPoint++; continue; }
 
         Vector3 to = { pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z };
         float dist = sqrtf(to.x * to.x + to.y * to.y + to.z * to.z);
@@ -146,6 +151,8 @@ void Aimbot::Init() {
         s_selfWeakOff = il2::FieldOffset(bodyPartClass, "selfWeak", s_selfWeakOff);
         s_headWeakOff = il2::FieldOffset(bodyPartClass, "headWeak", s_headWeakOff);
         s_headCenterOff = il2::FieldOffset(bodyPartClass, "headCenter", s_headCenterOff);
+        ModLog("[GFR Mod] OCBodyPart offsets: selfWeak=0x%x headWeak=0x%x headCenter=0x%x\n",
+            s_selfWeakOff, s_headWeakOff, s_headCenterOff);
     }
 
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
