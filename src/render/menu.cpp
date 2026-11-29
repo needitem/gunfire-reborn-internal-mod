@@ -24,10 +24,11 @@ void RenderMenu() {
                 ImGui::SliderFloat("Bullet Speed", &g_BulletSpeedMultiplier, 1.0f, 200.0f);
             ImGui::Checkbox("Rapid Fire [F10]", &g_RapidFire);
             if (g_RapidFire)
-                ImGui::SliderFloat("Fire Rate x", &g_FireRateMultiplier, 1.0f, 20.0f, "%.1f");
-            ImGui::Checkbox("Auto Fire (hold LMB)", &g_AutoFire);
-            if (g_AutoFire)
-                ImGui::SliderInt("Click Interval ms", &g_AutoFireIntervalMs, 15, 150);
+                ImGui::SliderInt("Shot Interval ms", &g_FireIntervalMs, 20, 500);
+            // Auto Fire is disabled: Rapid Fire covers it, so it is not needed.
+            // ImGui::Checkbox("Auto Fire (hold LMB)", &g_AutoFire);
+            // if (g_AutoFire)
+            //     ImGui::SliderInt("Click Interval ms", &g_AutoFireIntervalMs, 15, 150);
             ImGui::Separator();
             ImGui::Checkbox("No Recoil [F4]", &g_NoRecoil);
             ImGui::Checkbox("No Spread [F5]", &g_NoSpread);
@@ -44,7 +45,7 @@ void RenderMenu() {
             ImGui::Checkbox("Infinite Grenade", &g_InfiniteGrenade);
             ImGui::Checkbox("Infinite Gold", &g_InfiniteGold);
             ImGui::Checkbox("Infinite Essence", &g_InfiniteEssence);
-            ImGui::Checkbox("Enhance Scrolls (experimental)", &g_UpgradeRelics);
+            ImGui::Checkbox("Enhance Scrolls", &g_UpgradeRelics);
             ImGui::EndTabItem();
         }
 

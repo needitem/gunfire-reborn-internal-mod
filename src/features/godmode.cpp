@@ -325,11 +325,12 @@ void RapidFireLookup(void** slot, const char* name) {
         if (!entry) continue;
         long long frame = LongValue(*entry);
         if (cache) { s_lastFire[i] = frame; continue; }
-        if (!g_RapidFire || g_FireRateMultiplier <= 1.0f) continue;
+        float scale = Aimbot::RapidFireScale();
+        if (scale >= 1.0f || scale <= 0.0f) continue;
         long long fired = s_lastFire[i];
         long long remaining = frame - fired;
         if (!fired || frame == s_lastWritten[i] || remaining <= 1 || remaining > 3000) continue;
-        long long shortened = (long long)(remaining / g_FireRateMultiplier + 0.5f);
+        long long shortened = (long long)(remaining * scale + 0.5f);
         if (shortened < 1) shortened = 1;
         long long target = fired + shortened;
         if (target >= frame || target <= 0 || target >= (1 << 30)) continue;
@@ -343,8 +344,92 @@ void RapidFireLookup(void** slot, const char* name) {
     }
 }
 
+// AddRelic builds the scroll object and reads its m_Level (1 = normal) and m_MaxLevel before it works out
+// the level data and tells the client. Raising m_Level at that read makes the scroll an enhanced one.
+// These objects outlive the long pool, so they are separate and never reused.
+FakeLong s_relicLevel[2];
+bool s_inAddRelic = false;
+void** s_raisedLevel = nullptr;
+
+void* RelicLevelObject(int level) {
+    FakeLong& object = s_relicLevel[level - 1];
+    object.refcnt = 1LL << 40;
+    object.type = s_longType;
+    object.size = 1;
+    object.digit = (uint32_t)level;
+    return &object;
+}
+
+void RelicLevelLookup(void** slot, const char* name) {
+    if (!strcmp(name, "AddRelic")) { s_inAddRelic = true; s_raisedLevel = nullptr; return; }
+    if (!strcmp(name, "GS2CAddRelic")) { s_inAddRelic = false; s_raisedLevel = nullptr; return; }
+    if (!s_inAddRelic || !s_longType) return;
+    void* value = *slot;
+    if (!value || *(void**)((char*)value + kObType) != s_longType) return;
+    if (!strcmp(name, "m_Level")) {
+        if (s_raisedLevel || LongValue(value) != 1) return;
+        *slot = RelicLevelObject(2);
+        s_raisedLevel = slot;
+        ModLog("[GFR Mod] relic: scroll level 1 -> 2\n");
+    } else if (!strcmp(name, "m_MaxLevel") && s_raisedLevel) {
+        if (LongValue(value) < 2) {
+            *s_raisedLevel = RelicLevelObject(1);
+            ModLog("[GFR Mod] relic: scroll has no enhanced level, restored\n");
+        }
+        s_inAddRelic = false;
+    }
+}
+
+// The logic keeps each weapon's magazine in m_CurBullet and deducts every shot itself, whatever the client
+// says, then orders a reload at zero. With Infinite Ammo on, a nearly empty magazine is put back to its
+// largest seen count before the logic reads it. Each tracked slot owns its int object, since the shared pool gets reused.
+struct MagazineSlot {
+    void** slot;
+    long long best;
+    FakeLong object;
+};
+constexpr int kMagazineSlots = 16;
+MagazineSlot s_magazines[kMagazineSlots] = {};
+int s_magazineNext = 0;
+volatile LONG s_magazineLogs = 0;
+constexpr int kMaxMagazineLogs = 6;
+constexpr long long kRefillAt = 2;
+
+void MagazineLookup(void** slot) {
+    void* value = *slot;
+    if (!s_longType || !value || *(void**)((char*)value + kObType) != s_longType) return;
+    long long count = LongValue(value);
+    if (count < 0 || count > 100000) return;
+    MagazineSlot* entry = nullptr;
+    for (auto& m : s_magazines)
+        if (m.slot == slot) { entry = &m; break; }
+    if (!entry) {
+        entry = &s_magazines[s_magazineNext];
+        s_magazineNext = (s_magazineNext + 1) % kMagazineSlots;
+        entry->slot = slot;
+        entry->best = count;
+        return;
+    }
+    if (!g_InfiniteAmmo || count >= entry->best) { entry->best = count; return; }
+    // Holding the count still made shots deal no damage, so it runs down as usual and is refilled only
+    // when the magazine is about to empty.
+    if (count > kRefillAt) return;
+    entry->object.refcnt = 1LL << 40;
+    entry->object.type = s_longType;
+    entry->object.size = 1;
+    entry->object.digit = (uint32_t)entry->best;
+    *slot = &entry->object;
+    if (s_magazineLogs < kMaxMagazineLogs) {
+        InterlockedIncrement(&s_magazineLogs);
+        ModLog("[GFR Mod] ammo: logic magazine %lld -> %lld\n", count, entry->best);
+    }
+}
+
+// Discovery logging for logic attribute names; turn on when hunting for a new value.
+constexpr bool kProbeLogs = false;
+
 bool IsCooldownName(const char* name) {
-    for (const char* part : { "Relic", "Upgrade", "Grade", "Enhance", "Intensify", "Level", "Quality" })
+    for (const char* part : { "Relic", "Upgrade", "Grade", "Enhance", "Intensify", "Bullet", "Ammo", "Reload", "Magazine", "Clip" })
         if (strstr(name, part)) return true;
     return false;
 }
@@ -361,7 +446,7 @@ void ProbeCooldown(void** slot, void* key) {
         if (!CopyName(key, probe) || !IsCooldownName(probe)) return;
         s_cdKeys[hash] = key;
     }
-    if (!g_UpgradeRelics || s_discoveryLogs >= kMaxDiscoveryLogs) return;
+    if (!kProbeLogs || s_discoveryLogs >= kMaxDiscoveryLogs) return;
 
     void* value = *slot;
     if (!value) return;
@@ -373,7 +458,7 @@ void ProbeCooldown(void** slot, void* key) {
     if (!CopyName(key, name)) return;
     bool isFloat = !strcmp(typeName, "float"), isInt = !strcmp(typeName, "int"), isDict = !strcmp(typeName, "dict");
     bool isCode = !strcmp(typeName, "function") || !strcmp(typeName, "type");
-    bool relic = strstr(name, "Relic") || strstr(name, "Upgrade");
+    bool relic = strstr(name, "Relic") || strstr(name, "Upgrade") || strstr(name, "Bullet") || strstr(name, "Ammo") || strstr(name, "Reload");
     if (isCode && !relic && !strstr(name, "Cold") && !strstr(name, "CD")) return;
     if (!strcmp(name, "m_Perform")) return;
 
@@ -412,6 +497,8 @@ void InspectLookup(void*** valueAddr, void* key) {
         }
 
         if (name[0] == 'm' && name[1] == '_' && (name[2] == 'A' || name[2] == 'C')) RapidFireLookup(slot, name);
+        if (g_UpgradeRelics && (name[0] == 'A' || name[0] == 'G' || (name[0] == 'm' && name[2] == 'L') || (name[0] == 'm' && name[2] == 'M'))) RelicLevelLookup(slot, name);
+        if (!memcmp(name, "m_CurBullet", 12)) MagazineLookup(slot);
         ProbeCooldown(slot, key);
 
         if (!s_heroDict) return;

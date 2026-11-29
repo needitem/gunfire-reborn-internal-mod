@@ -22,7 +22,13 @@ extern bool g_RapidFire;
 extern bool g_AutoFire;
 extern bool g_InfiniteJump;
 extern bool g_UpgradeRelics;
-extern float g_FireRateMultiplier;
+extern int g_FireIntervalMs;
+
+// Cooldown a weapon gets under Rapid Fire: the fixed interval, unless the weapon is already faster.
+inline float RapidFireCooldown(float original) {
+    float fixed = g_FireIntervalMs / 1000.0f;
+    return g_RapidFire && fixed > 0.0f && fixed < original ? fixed : original;
+}
 extern int g_AutoFireIntervalMs;
 extern float g_BulletSpeedMultiplier;
 extern int g_OriginalSpeed;

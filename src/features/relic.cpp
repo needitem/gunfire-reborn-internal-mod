@@ -422,8 +422,7 @@ void RelicUpgrade::Init() {
     ModLog("[GFR Mod] relic: %s send=%p dict=%p ctor=%p set=%p equip=%p source=%p\n",
         s_ready ? "ready" : "DISABLED, resolution failed", s_send, s_dictClass, s_dictCtor, s_dictSet, s_equipField, s_sourceField);
 
-    AddHook(hkSetUpgrade, &SetUpgradeDetour);
-    AddHook(hkEnableUpgrade, &EnableUpgradeDetour);
+    // Scrolls are enhanced on the logic side (RelicLevelLookup in godmode.cpp). The request sender
+    // above never worked, so its hooks stay uninstalled.
     AddHook(hkAddRelic, &AddRelicDetour);
-    if (s_ready) AddHook(hkSightData, &SightDataDetour);
 }

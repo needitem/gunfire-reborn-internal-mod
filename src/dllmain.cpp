@@ -80,7 +80,8 @@ void TickFeatures() {
         Godmode::Tick();
         Ammo::Tick();
         Aimbot::Tick();
-        AutoFire::Tick();
+        // Auto Fire is disabled: Rapid Fire covers it, so it is not needed.
+        // AutoFire::Tick();
         InfiniteJump::Tick();
 
         {
@@ -154,7 +155,7 @@ void MainThread(HMODULE hModule) {
     g_Running = false;
 
     if (g_SpeedBoost) RestoreSpeed();
-    AutoFire::Shutdown();
+    // AutoFire::Shutdown();
     Godmode::Shutdown();
     Sleep(100);
     RemoveHooks();

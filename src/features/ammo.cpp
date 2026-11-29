@@ -1,3 +1,4 @@
+#include <intrin.h>
 #include "features.h"
 #include "settings.h"
 #include "../core/log.h"
@@ -20,6 +21,34 @@ bool GetNoCostDetour(void* method) {
     if (g_InfiniteAmmo) return true;
     return hkGetNoCost.Orig<bool (*)(void*)>()(method);
 }
+
+// Diagnostic: who asks for a reload while Infinite Ammo is on.
+GameHook hkOnReloadBullet{ "", "HeroAttackCtrl", "OnReloadBullet", 2 };
+GameHook hkReloadBullet{ "", "BulletReloadCompoent", "ReloadBullet", 3 };
+volatile LONG s_reloadLogs = 0;
+constexpr int kMaxReloadLogs = 40;
+
+void LogReload(const char* what, void* caller, int a, int b) {
+    if (!g_InfiniteAmmo || s_reloadLogs >= kMaxReloadLogs) return;
+    InterlockedIncrement(&s_reloadLogs);
+    uintptr_t base = (uintptr_t)GetModuleHandleA("GameAssembly.dll");
+    ModLog("[GFR Mod] reload: %s caller=GameAssembly+0x%llx a=%d b=%d t=%lu\n", what,
+        (unsigned long long)((uintptr_t)caller - base), a, b, GetTickCount());
+}
+
+bool OnReloadBulletDetour(int weaponId, void* reason, void* method) {
+    hkOnReloadBullet.Hit();
+    bool result = hkOnReloadBullet.Orig<bool (*)(int, void*, void*)>()(weaponId, reason, method);
+    LogReload("OnReloadBullet", _ReturnAddress(), weaponId, result ? 1 : 0);
+    return result;
+}
+
+bool ReloadBulletDetour(void* self, bool a, int b, bool c, void* method) {
+    hkReloadBullet.Hit();
+    bool result = hkReloadBullet.Orig<bool (*)(void*, bool, int, bool, void*)>()(self, a, b, c, method);
+    LogReload("ReloadBullet", _ReturnAddress(), b, result ? 1 : 0);
+    return result;
+}
 }
 
 void Ammo::Init() {
@@ -27,6 +56,8 @@ void Ammo::Init() {
     s_SetNoCostBullet = il2::Method(gm, "SetNoCostBullet", 1);
 
     AddHook(hkGetNoCost, &GetNoCostDetour);
+    AddHook(hkOnReloadBullet, &OnReloadBulletDetour);
+    AddHook(hkReloadBullet, &ReloadBulletDetour);
 
     if (auto equip = il2::Class(g_ImgCSharp, "", "HeroEquipWeapon")) {
         s_grenadeAmountField = il2cpp_class_get_field_from_name(equip, "m_GrenadeAmount");
