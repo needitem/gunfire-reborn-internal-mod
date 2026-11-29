@@ -30,7 +30,7 @@ constexpr int kMaxAttrs = kAttrWindow / sizeof(void*);
 constexpr int kMaxOutside = 24;
 constexpr int kNameLen = 40;
 constexpr int kMaxChangeLogs = 8;
-constexpr int kKeyCache = 1024;
+constexpr int kKeyCache = 4096;
 constexpr int kMaxGrenadeKeys = 8;
 
 // The slots the store stub protects from decreasing; a null entry never matches. Layout is read by
@@ -127,7 +127,7 @@ bool CopyName(const void* key, char* out) {
 
 bool HasGrenade(const char* name) {
     for (; *name; name++) {
-        if (!_strnicmp(name, "grenade", 7)) return true;
+        if ((*name | 0x20) == 'g' && !_strnicmp(name, "grenade", 7)) return true;
     }
     return false;
 }
