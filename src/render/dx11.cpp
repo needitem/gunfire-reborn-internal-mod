@@ -77,8 +77,6 @@ HRESULT __stdcall HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UI
     }
     homeWasPressed = homePressed;
     
-    g_ESPEnabled = true;
-    
     if (g_MenuVisible || g_ESPEnabled) {
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();

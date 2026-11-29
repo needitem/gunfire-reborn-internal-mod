@@ -1,17 +1,25 @@
 #include "features.h"
 #include "settings.h"
+#include "../core/log.h"
 
 namespace {
 Il2CppMethod* s_SetNoCostBullet = nullptr;
-Il2CppMethod* s_SetNocd = nullptr;
 bool s_ammoApplied = false;
-bool s_cooldownApplied = false;
+
+// HeroEquipWeapon is a static class: its fields live in static storage and its methods take no self.
+void* s_grenadeAmountField = nullptr;
+void* s_grenadeMaxField = nullptr;
 }
 
 void Ammo::Init() {
     auto gm = il2::Class(g_ImgCSharp, "", "GMStateManager");
     s_SetNoCostBullet = il2::Method(gm, "SetNoCostBullet", 1);
-    s_SetNocd = il2::Method(gm, "SetNocd", 1);
+
+    if (auto equip = il2::Class(g_ImgCSharp, "", "HeroEquipWeapon")) {
+        s_grenadeAmountField = il2cpp_class_get_field_from_name(equip, "m_GrenadeAmount");
+        s_grenadeMaxField = il2cpp_class_get_field_from_name(equip, "m_GrenadeMaxAmount");
+    }
+    ModLog("[GFR Mod] grenade: static fields amount=%p max=%p\n", s_grenadeAmountField, s_grenadeMaxField);
 }
 
 void Ammo::Tick() {
@@ -19,8 +27,11 @@ void Ammo::Tick() {
         il2::Set(s_SetNoCostBullet, nullptr, g_InfiniteAmmo);
         s_ammoApplied = g_InfiniteAmmo;
     }
-    if (g_NoCooldown || s_cooldownApplied) {
-        il2::Set(s_SetNocd, nullptr, g_NoCooldown);
-        s_cooldownApplied = g_NoCooldown;
+
+    if (g_InfiniteGrenade && s_grenadeAmountField && s_grenadeMaxField) {
+        int amount = 0, maxAmount = 0;
+        il2cpp_field_static_get_value(s_grenadeAmountField, &amount);
+        il2cpp_field_static_get_value(s_grenadeMaxField, &maxAmount);
+        if (maxAmount > 0 && amount < maxAmount) il2cpp_field_static_set_value(s_grenadeAmountField, &maxAmount);
     }
 }

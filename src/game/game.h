@@ -63,4 +63,4 @@ void SetJumpHeight(Il2CppObject* localPlayer, float height);
 float GetJumpHeight(Il2CppObject* localPlayer);
 void AutoPickup();
 
-void DumpAllMetadata();
+

@@ -47,7 +47,6 @@ set(MOD_SOURCES
     src/core/log.cpp
     src/il2cpp/il2cpp.cpp
     src/game/game.cpp
-    src/game/dump.cpp
     src/features/settings.cpp
     src/features/aimbot.cpp
     src/features/godmode.cpp
