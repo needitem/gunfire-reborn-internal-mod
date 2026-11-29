@@ -14,15 +14,6 @@ struct Target {
 };
 Target s_target = {};
 
-constexpr uintptr_t kGetWeakTransRVA = 0xda9bc0;
-constexpr uintptr_t kGetCenterTransRVA = 0xda9970;
-
-typedef void* (*GetWeakTrans_t)(void* self, bool isHead);
-typedef void* (*GetCenterTrans_t)(void* self);
-
-GetWeakTrans_t s_GetWeakTrans = nullptr;
-GetCenterTrans_t s_GetCenterTrans = nullptr;
-
 struct ScanStats {
     int monsters, noBodyPart, noWeakPoint, outOfFov, occluded;
     int weakHit, centerHit, fieldHit;
@@ -62,20 +53,6 @@ bool GetTarget(Vector3& out) {
 }
 
 void* GetAimTransform(void* bodyPart, ScanStats& stats) {
-    if (s_GetWeakTrans) {
-        __try {
-            void* trans = s_GetWeakTrans(bodyPart, true);
-            if (trans) { stats.weakHit++; return trans; }
-            trans = s_GetWeakTrans(bodyPart, false);
-            if (trans) { stats.weakHit++; return trans; }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    }
-    if (s_GetCenterTrans) {
-        __try {
-            void* trans = s_GetCenterTrans(bodyPart);
-            if (trans) { stats.centerHit++; return trans; }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    }
     void* trans = *(void**)((char*)bodyPart + s_headWeakOff);
     if (trans) { stats.fieldHit++; return trans; }
     trans = *(void**)((char*)bodyPart + s_selfWeakOff);
@@ -168,13 +145,6 @@ void EnableDetour(void* self, void* skill, Vector3* start, Vector3* checkStart, 
 }
 
 void Aimbot::Init() {
-    auto base = (uintptr_t)GetModuleHandleA("GameAssembly.dll");
-    if (base) {
-        s_GetWeakTrans = (GetWeakTrans_t)(base + kGetWeakTransRVA);
-        s_GetCenterTrans = (GetCenterTrans_t)(base + kGetCenterTransRVA);
-        ModLog("[GFR Mod] aimbot: GetWeakTrans=%p GetCenterTrans=%p\n", s_GetWeakTrans, s_GetCenterTrans);
-    }
-
     auto bodyPartClass = il2::Class(g_ImgCSharp, "", "OCBodyPart");
     if (bodyPartClass) {
         s_selfWeakOff = il2::FieldOffset(bodyPartClass, "selfWeak", s_selfWeakOff);
@@ -205,7 +175,7 @@ void Aimbot::ClearTarget() {
 }
 
 void Aimbot::LogStatus() {
-    ModLog("[GFR Mod] aimbot: monsters=%d weak=%d center=%d field=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
-        s_stats.monsters, s_stats.weakHit, s_stats.centerHit, s_stats.fieldHit, s_stats.noWeakPoint, s_stats.outOfFov,
+    ModLog("[GFR Mod] aimbot: monsters=%d weakFound=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
+        s_stats.monsters, s_stats.fieldHit, s_stats.noWeakPoint, s_stats.outOfFov,
         s_stats.hasTarget ? 1 : 0, s_redirects, s_misses);
 }
