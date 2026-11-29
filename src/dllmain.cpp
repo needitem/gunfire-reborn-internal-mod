@@ -25,6 +25,7 @@ const struct {
     { VK_F5, &g_NoSpread },
     { VK_F6, &g_FastBullet },
     { VK_F7, &g_MaxDefense },
+    { VK_F8, &g_AlwaysWeakHit },
 };
 
 bool Pressed(int key) {

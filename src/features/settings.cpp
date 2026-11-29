@@ -7,6 +7,7 @@ bool g_InfiniteAmmo = true;
 bool g_SpeedBoost = true;
 bool g_NoRecoil = true;
 bool g_NoSpread = true;
+bool g_AlwaysWeakHit = true;
 bool g_FastBullet = true;
 bool g_ESPEnabled = false;
 bool g_ShowNPCESP = true;

@@ -31,6 +31,9 @@ Il2CppMethod* s_ListGetItem = nullptr;
 GameHook hkEnableCtrl{ "SkillBolt", "RayCastCartoon", "EnableCtrl", 16 };
 GameHook hkEnable{ "SkillBolt", "RayCastCartoon", "Enable", 14 };
 
+GameHook hkIsWeakHit{ "SkillBolt", "SkillFunction", "IsWeakHit", 1 };
+volatile LONG s_forcedWeakHits = 0;
+
 typedef void (*EnableCtrl_t)(void*, void*, Vector3*, Vector3*, Vector3*, int, float, float, int, void*, float, void*, float, float, float, int, int);
 typedef void (*Enable_t)(void*, void*, Vector3*, Vector3*, Vector3*, int, float, float, int, void*, float, void*, float, float, float);
 
@@ -121,6 +124,15 @@ void Redirect(Vector3* end) {
     }
 }
 
+// Forwards two register arguments so the detour is correct whether or not the method is static.
+bool IsWeakHitDetour(void* a, void* b) {
+    hkIsWeakHit.Hit();
+    bool weak = hkIsWeakHit.Orig<bool (*)(void*, void*)>()(a, b);
+    if (weak || !g_AlwaysWeakHit) return weak;
+    InterlockedIncrement(&s_forcedWeakHits);
+    return true;
+}
+
 float BulletSpeed(float speed) {
     return g_FastBullet ? speed * g_BulletSpeedMultiplier : speed;
 }
@@ -151,6 +163,7 @@ void Aimbot::Init() {
 
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
     AddHook(hkEnable, &EnableDetour);
+    AddHook(hkIsWeakHit, &IsWeakHitDetour);
 }
 
 void Aimbot::Tick() {
@@ -173,4 +186,6 @@ void Aimbot::LogStatus() {
     ModLog("[GFR Mod] aimbot: monsters=%d weakFound=%d noWeakBone=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
         s_stats.monsters, s_stats.weakFound, s_stats.noWeakBone, s_stats.noWeakPoint, s_stats.outOfFov,
         s_stats.hasTarget ? 1 : 0, s_redirects, s_misses);
+    ModLog("[GFR Mod] weakhit: enabled=%d checks=%ld forced=%ld\n",
+        g_AlwaysWeakHit ? 1 : 0, hkIsWeakHit.calls, s_forcedWeakHits);
 }

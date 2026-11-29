@@ -9,6 +9,7 @@ extern bool g_InfiniteAmmo;
 extern bool g_SpeedBoost;
 extern bool g_NoRecoil;
 extern bool g_NoSpread;
+extern bool g_AlwaysWeakHit;
 extern bool g_FastBullet;
 extern bool g_ESPEnabled;
 extern bool g_ShowNPCESP;

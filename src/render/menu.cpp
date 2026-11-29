@@ -27,6 +27,7 @@ void RenderMenu() {
     ImGui::Text("=== Weapon Feel ===");
     ImGui::Checkbox("No Recoil [F4]", &g_NoRecoil);
     ImGui::Checkbox("No Spread [F5]", &g_NoSpread);
+    ImGui::Checkbox("Always Weak Hit [F8]", &g_AlwaysWeakHit);
 
     ImGui::Separator();
     ImGui::Text("=== Defense ===");
