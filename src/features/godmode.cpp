@@ -23,15 +23,16 @@ constexpr int kUnicodeData = 0x30;
 constexpr int kObType = 0x8;
 constexpr int kObSize = 0x10;
 constexpr int kLongDigit = 0x18;
+constexpr int kFloatVal = 0x10;
 constexpr DWORD kInstallRetryMs = 2000;
 constexpr DWORD kPollMs = 100;
 constexpr int kGrenadeSlots = 2;
 constexpr int kMaxAttrs = kAttrWindow / sizeof(void*);
-constexpr int kMaxOutside = 24;
+constexpr int kMaxOutside = 128;
 constexpr int kNameLen = 40;
 constexpr int kMaxChangeLogs = 8;
 constexpr int kKeyCache = 4096;
-constexpr int kMaxGrenadeKeys = 8;
+constexpr int kMaxGrenadeKeys = 128;
 
 // The slots the store stub protects from decreasing; a null entry never matches. Layout is read by
 // the stub: hp +0x0, shield +0x8, blocked +0x10, warcash +0x18, totalwarcash +0x20, gscash +0x28,
@@ -59,7 +60,7 @@ struct Found {
 Found s_found = {};
 
 // Hero attributes seen by the lookup hook. The grenade counter's name is only known at runtime, so
-// every int attribute is tracked and its changes are logged.
+// every int attribute is tracked; only grenade-named ones are logged.
 struct Attr {
     void** slot;
     char name[kNameLen];
@@ -75,6 +76,12 @@ void* s_plainKeys[kKeyCache] = {};
 void* s_grenadeKeys[kMaxGrenadeKeys] = {};
 int s_grenadeKeyCount = 0;
 void* s_longType = nullptr;
+void* s_strType = nullptr;
+void* s_floatType = nullptr;
+volatile LONG s_rapidLogs = 0;
+volatile LONG s_discoveryLogs = 0;
+constexpr int kMaxRapidLogs = 10;
+constexpr int kMaxDiscoveryLogs = 30;
 DWORD s_lastPoll = 0;
 
 void** s_heroDict = nullptr;
@@ -97,9 +104,9 @@ void Publish() {
     bool on = g_MaxDefense;
     s_slots.hp = on ? s_found.hp : nullptr;
     s_slots.shield = on ? s_found.shield : nullptr;
-    s_slots.warcash = on ? s_found.warcash : nullptr;
-    s_slots.totalwarcash = on ? s_found.totalwarcash : nullptr;
-    s_slots.gscash = on ? s_found.gscash : nullptr;
+    s_slots.warcash = g_InfiniteGold ? s_found.warcash : nullptr;
+    s_slots.totalwarcash = g_InfiniteGold ? s_found.totalwarcash : nullptr;
+    s_slots.gscash = g_InfiniteEssence ? s_found.gscash : nullptr;
 }
 
 void ForgetHero() {
@@ -132,6 +139,12 @@ bool HasGrenade(const char* name) {
     return false;
 }
 
+// Names worth reporting while the attributes behind fire rate, grenades and scrolls are unknown.
+bool IsInteresting(const char* name) {
+    if (HasGrenade(name)) return true;
+    return false;
+}
+
 bool IsGrenadeCount(const char* name) {
     if (!HasGrenade(name)) return false;
     for (const char* other : { "Max", "CD", "Cd", "Time", "ID", "Id", "Type", "Skill", "Speed", "Range" }) {
@@ -143,7 +156,7 @@ bool IsGrenadeCount(const char* name) {
 // Grenade-named attributes outside the hero dict are only logged: their owners die and the memory
 // is reused, so protecting those slots could freeze an unrelated value.
 void NoteOutside(void** slot, void* key, const char* name) {
-    if (name[0] != 'm' || name[1] != '_') return;
+    if (!s_strType || *(void**)((char*)key + kObType) != s_strType) return;
     size_t hash = ((uintptr_t)key >> 4) & (kKeyCache - 1);
     if (s_plainKeys[hash] == key) return;
 
@@ -151,7 +164,7 @@ void NoteOutside(void** slot, void* key, const char* name) {
     for (int i = 0; i < s_grenadeKeyCount; i++) known |= s_grenadeKeys[i] == key;
     if (!known) {
         char probe[kNameLen];
-        if (!CopyName(key, probe) || !HasGrenade(probe) || s_grenadeKeyCount >= kMaxGrenadeKeys) {
+        if (!CopyName(key, probe) || !IsInteresting(probe) || s_grenadeKeyCount >= kMaxGrenadeKeys) {
             s_plainKeys[hash] = key;
             return;
         }
@@ -190,9 +203,40 @@ void InspectLookup(void*** valueAddr, void* key) {
             if (value && s_heroId > 0 && *(int*)((char*)value + kLongDigit) == s_heroId) {
                 s_heroDict = slot;
                 s_longType = *(void**)((char*)value + kObType);
+                s_strType = *(void**)((char*)key + kObType);
             }
             return;
         }
+
+        if (g_RapidFire && s_floatType && g_FireRateMultiplier > 1.0f) {
+            if (!memcmp(name, "m_CDPerform", 12)) {
+                void* value = *slot;
+                if (value && *(void**)((char*)value + kObType) == s_floatType) {
+                    double* fval = (double*)((char*)value + kFloatVal);
+                    if (*fval > 0.001) {
+                        double before = *fval;
+                        *fval /= (double)g_FireRateMultiplier;
+                        if (s_rapidLogs < kMaxRapidLogs) {
+                            InterlockedIncrement(&s_rapidLogs);
+                            ModLog("[GFR Mod] rapidfire: m_CDPerform %.4f -> %.4f\n", before, *fval);
+                        }
+                    }
+                }
+                return;
+            }
+        }
+
+        if (s_discoveryLogs < kMaxDiscoveryLogs) {
+            if (!memcmp(name, "m_CD", 4) || !memcmp(name, "Perform", 7) ||
+                !memcmp(name, "m_UseInterval", 13) || !memcmp(name, "m_SteadyAtt", 11)) {
+                char probe[kNameLen];
+                if (CopyName(key, probe)) {
+                    InterlockedIncrement(&s_discoveryLogs);
+                    ModLog("[GFR Mod] rapidfire key: %s\n", probe);
+                }
+            }
+        }
+
         if (!s_heroDict) return;
         if (slot <= s_heroDict || (char*)slot >= (char*)s_heroDict + kAttrWindow) {
             NoteOutside(slot, key, name);
@@ -221,22 +265,23 @@ bool ReadInt(void** slot, long long& out) {
 
 void TrackAttr(Attr& attr, const char* where) {
     if (!attr.slot) return;
+    bool log = IsInteresting(attr.name);
     long long value = 0;
     if (!ReadInt(attr.slot, value)) {
         if (attr.state == Attr::Unseen) {
             attr.state = Attr::Object;
-            ModLog("[GFR Mod] logic attr %s %s (not an int)\n", where, attr.name);
+            if (log) ModLog("[GFR Mod] logic attr %s %s (not an int)\n", where, attr.name);
         }
         return;
     }
     if (attr.state != Attr::Int) {
         attr.state = Attr::Int;
         attr.last = value;
-        ModLog("[GFR Mod] logic attr %s %s = %lld\n", where, attr.name, value);
+        if (log) ModLog("[GFR Mod] logic attr %s %s = %lld\n", where, attr.name, value);
         return;
     }
     if (value == attr.last) return;
-    if (attr.changes < kMaxChangeLogs) {
+    if (log && attr.changes < kMaxChangeLogs) {
         attr.changes++;
         ModLog("[GFR Mod] logic attr %s %s: %lld -> %lld\n", where, attr.name, attr.last, value);
     }
@@ -601,6 +646,10 @@ void InstallLogicHooks() {
     if (!logic) return;
 
     if (!s_syscallProtect) InitSyscallStub();
+    if (!s_floatType) {
+        s_floatType = (void*)GetProcAddress(logic, "PyFloat_Type");
+        ModLog("[GFR Mod] godmode: PyFloat_Type = %p\n", s_floatType);
+    }
 
     s_state = State::Failed;
     uint8_t* lookup = nullptr;
