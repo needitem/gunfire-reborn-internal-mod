@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 std::vector<ESPObject> g_ESPObjects;
 float g_ViewMatrix[16] = {0};
@@ -295,7 +296,9 @@ bool TryIl2CppStringToAnsi(Il2CppObject* strObj, char* outBuf, size_t outBufSize
     }
 }
 
-std::string BuildESPName(Il2CppObject* obj, ESPType type) {
+// answered is false when the game could not be asked, so the caller retries instead of caching.
+std::string BuildESPName(Il2CppObject* obj, ESPType type, bool& answered) {
+    answered = false;
     ResolveObjectGetNameMethod();
     if (!g_ObjectGetNameMethod || !il2cpp_runtime_invoke) {
         return GetTypeFallbackName(type);
@@ -306,6 +309,7 @@ std::string BuildESPName(Il2CppObject* obj, ESPType type) {
     if (exception || !nameObj) {
         return GetTypeFallbackName(type);
     }
+    answered = true;
 
     char nameBuf[128];
     if (TryIl2CppStringToAnsi(nameObj, nameBuf, sizeof(nameBuf))) {
@@ -318,21 +322,19 @@ std::string BuildESPName(Il2CppObject* obj, ESPType type) {
 }
 } // namespace
 
-bool WorldToScreen(const Vector3& worldPos, Vector3& screenPos, int screenWidth, int screenHeight) {
+bool GetViewProjection(float out[16]) {
     AcquireSRWLockShared(&g_MatrixLock);
-    if (!g_ViewMatrixValid) {
-        ReleaseSRWLockShared(&g_MatrixLock);
-        return false;
-    }
-    
-    float* m = g_ViewMatrix;
-    
+    bool valid = g_ViewMatrixValid;
+    if (valid) memcpy(out, g_ViewMatrix, sizeof(g_ViewMatrix));
+    ReleaseSRWLockShared(&g_MatrixLock);
+    return valid;
+}
+
+bool ProjectToScreen(const float* m, const Vector3& worldPos, Vector3& screenPos, int screenWidth, int screenHeight) {
     float clipX = worldPos.x * m[0] + worldPos.y * m[4] + worldPos.z * m[8] + m[12];
     float clipY = worldPos.x * m[1] + worldPos.y * m[5] + worldPos.z * m[9] + m[13];
     float clipW = worldPos.x * m[3] + worldPos.y * m[7] + worldPos.z * m[11] + m[15];
-    
-    ReleaseSRWLockShared(&g_MatrixLock);
-    
+
     if (clipW < 0.1f) return false;
     
     float ndcX = clipX / clipW;
@@ -358,6 +360,16 @@ void MultiplyMatrix(const float* a, const float* b, float* result) {
 }
 
 void UpdateViewMatrix() {
+    // Only the overlay projects with this matrix.
+    if (!g_ESPEnabled) {
+        if (g_ViewMatrixValid) {
+            AcquireSRWLockExclusive(&g_MatrixLock);
+            g_ViewMatrixValid = false;
+            ReleaseSRWLockExclusive(&g_MatrixLock);
+        }
+        return;
+    }
+
     if (!g_GetMainCameraComDirect || !g_GetWorldToCameraMatrix || !g_GetProjectionMatrix) {
         AcquireSRWLockExclusive(&g_MatrixLock);
         g_ViewMatrixValid = false;
@@ -396,6 +408,32 @@ void UpdateViewMatrix() {
 
 DWORD s_lastValidMainCtrl = 0;
 
+namespace {
+// The tracked objects are static scenery, so the dictionary scan runs far below the tick rate.
+constexpr DWORD kScanIntervalMs = 100;
+DWORD s_lastScan = 0;
+bool s_scanPaused = false;
+
+// Names resolved by the previous scan. An entry lives only while its object keeps showing up, so a
+// reused address cannot inherit a stale name for long.
+struct NameEntry {
+    void* trans;
+    int sid;
+    int fightType;
+    ESPType type;
+    std::string name;
+};
+std::vector<NameEntry> s_names;
+std::vector<NameEntry> s_nextNames;
+
+const std::string* FindCachedName(void* trans, int sid, int fightType, ESPType type) {
+    for (const auto& e : s_names) {
+        if (e.trans == trans && e.sid == sid && e.fightType == fightType && e.type == type) return &e.name;
+    }
+    return nullptr;
+}
+}
+
 int GetScanCapacity(Il2CppObject* entries, int dictCount) {
     __try {
         int capacity = *(int*)((char*)entries + 0x18);
@@ -410,6 +448,25 @@ void UpdateESPObjects() {
         return;
     }
 
+    // The list is only read by the overlay and by the menu's object counter.
+    DWORD scanNow = GetTickCount();
+    if (!g_ESPEnabled && !g_MenuVisible) {
+        if (!s_scanPaused) {
+            s_scanPaused = true;
+            s_names.clear();
+            AcquireSRWLockExclusive(&g_ESPLock);
+            g_ESPObjects.clear();
+            ReleaseSRWLockExclusive(&g_ESPLock);
+        }
+        return;
+    }
+    if (s_scanPaused) {
+        s_scanPaused = false;
+    } else if (scanNow - s_lastScan < kScanIntervalMs) {
+        return;
+    }
+    s_lastScan = scanNow;
+
     int mainCtrl = 0;
     il2cpp_field_static_get_value(g_MainCtrlField, &mainCtrl);
     if (mainCtrl == 0) {
@@ -418,6 +475,7 @@ void UpdateESPObjects() {
             AcquireSRWLockExclusive(&g_ESPLock);
             g_ESPObjects.clear();
             ReleaseSRWLockExclusive(&g_ESPLock);
+            s_names.clear();
             s_lastValidMainCtrl = 0;
         }
         return;
@@ -430,6 +488,7 @@ void UpdateESPObjects() {
         AcquireSRWLockExclusive(&g_ESPLock);
         g_ESPObjects.clear();
         ReleaseSRWLockExclusive(&g_ESPLock);
+        s_names.clear();
         return;
     }
 
@@ -439,12 +498,15 @@ void UpdateESPObjects() {
         AcquireSRWLockExclusive(&g_ESPLock);
         g_ESPObjects.clear();
         ReleaseSRWLockExclusive(&g_ESPLock);
+        s_names.clear();
         return;
     }
 
     int scanCount = GetScanCapacity(entries, dictCount);
 
     std::vector<ESPObject> newObjects;
+    newObjects.reserve(s_names.size() + 8);
+    s_nextNames.clear();
     Vector3 playerPos = {0, 0, 0};
     for (int i = 0; i < scanCount; i++) {
         char* entryBase = (char*)entries + 0x20 + i * 24;
@@ -504,17 +566,23 @@ void UpdateESPObjects() {
         ESPObject obj;
         obj.worldPos = pos;
         obj.type = type;
-        obj.displayName = (type == ESPType::Unknown)
-            ? BuildESPName(gameTrans, type)
-            : BuildESPName(gameTrans, type);
+        if (const std::string* cached = FindCachedName(gameTrans, sid, fightType, type)) {
+            obj.displayName = *cached;
+            s_nextNames.push_back({ gameTrans, sid, fightType, type, *cached });
+        } else {
+            bool answered = false;
+            obj.displayName = BuildESPName(gameTrans, type, answered);
+            if (answered) s_nextNames.push_back({ gameTrans, sid, fightType, type, obj.displayName });
+        }
 
         float dx = pos.x - playerPos.x;
         float dy = pos.y - playerPos.y;
         float dz = pos.z - playerPos.z;
         obj.distance = sqrtf(dx*dx + dy*dy + dz*dz);
 
-        newObjects.push_back(obj);
+        newObjects.push_back(std::move(obj));
     }
+    s_names.swap(s_nextNames);
 
     AcquireSRWLockExclusive(&g_ESPLock);
     g_ESPObjects = std::move(newObjects);

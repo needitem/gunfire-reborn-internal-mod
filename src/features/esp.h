@@ -26,7 +26,9 @@ extern float g_ViewMatrix[16];
 extern bool g_ViewMatrixValid;
 
 // ESP functions
-bool WorldToScreen(const Vector3& worldPos, Vector3& screenPos, int screenWidth, int screenHeight);
+// Copy the matrix once per frame, then project any number of points without taking the lock.
+bool GetViewProjection(float out[16]);
+bool ProjectToScreen(const float* viewProjection, const Vector3& worldPos, Vector3& screenPos, int screenWidth, int screenHeight);
 void MultiplyMatrix(const float* a, const float* b, float* result);
 void UpdateViewMatrix();
 void UpdateESPObjects();

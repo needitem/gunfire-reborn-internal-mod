@@ -120,8 +120,13 @@ void RenderESPOverlay() {
         {0,4},{1,5},{2,6},{3,7}
     };
 
+    float viewProjection[16];
+    bool haveMatrix = GetViewProjection(viewProjection);
+
     AcquireSRWLockShared(&g_ESPLock);
+    size_t objCount = g_ESPObjects.size();
     for (const auto& obj : g_ESPObjects) {
+        if (!haveMatrix) break;
         ImU32 color = GetESPColor(obj.type);
         Extent ext = GetESPExtent(obj.type);
 
@@ -140,7 +145,7 @@ void RenderESPOverlay() {
         bool visible[8];
         int visibleCount = 0;
         for (int i = 0; i < 8; i++) {
-            visible[i] = WorldToScreen(corners[i], screen[i], screenWidth, screenHeight);
+            visible[i] = ProjectToScreen(viewProjection, corners[i], screen[i], screenWidth, screenHeight);
             if (visible[i]) visibleCount++;
         }
         if (visibleCount == 0) continue;
@@ -187,10 +192,6 @@ void RenderESPOverlay() {
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
-
-    AcquireSRWLockShared(&g_ESPLock);
-    size_t objCount = g_ESPObjects.size();
-    ReleaseSRWLockShared(&g_ESPLock);
 
     ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "ESP");
     ImGui::SameLine();
