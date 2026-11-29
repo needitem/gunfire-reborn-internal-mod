@@ -2,6 +2,7 @@
 #include "settings.h"
 #include "../core/log.h"
 #include "../hooks/hooks.h"
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
@@ -19,11 +20,22 @@ constexpr char kStoreSite[] = "48 8B 08 48 89 30 48 8B 05 ? ? ? ? 48 FF C0 48 89
 constexpr size_t kSiteLen = 6;
 constexpr size_t kAttrWindow = 0x800;
 constexpr int kUnicodeData = 0x30;
+constexpr int kObType = 0x8;
+constexpr int kObSize = 0x10;
 constexpr int kLongDigit = 0x18;
 constexpr DWORD kInstallRetryMs = 2000;
+constexpr DWORD kPollMs = 100;
+constexpr int kGrenadeSlots = 2;
+constexpr int kMaxAttrs = kAttrWindow / sizeof(void*);
+constexpr int kMaxOutside = 24;
+constexpr int kNameLen = 40;
+constexpr int kMaxChangeLogs = 8;
+constexpr int kKeyCache = 1024;
+constexpr int kMaxGrenadeKeys = 8;
 
-// Layout is read by the store stub: hp +0x0, shield +0x8, blocked +0x10, pad +0x14,
-// warcash +0x18, totalwarcash +0x20, gscash +0x28.
+// The slots the store stub protects from decreasing; a null entry never matches. Layout is read by
+// the stub: hp +0x0, shield +0x8, blocked +0x10, warcash +0x18, totalwarcash +0x20, gscash +0x28,
+// grenade +0x30 / +0x38.
 struct Slots {
     void** hp;
     void** shield;
@@ -32,8 +44,39 @@ struct Slots {
     void** warcash;
     void** totalwarcash;
     void** gscash;
+    void** grenade[kGrenadeSlots];
 };
+static_assert(offsetof(Slots, grenade) == 0x30, "store stub reads grenade slots at +0x30");
 Slots s_slots = {};
+
+struct Found {
+    void** hp;
+    void** shield;
+    void** warcash;
+    void** totalwarcash;
+    void** gscash;
+};
+Found s_found = {};
+
+// Hero attributes seen by the lookup hook. The grenade counter's name is only known at runtime, so
+// every int attribute is tracked and its changes are logged.
+struct Attr {
+    void** slot;
+    char name[kNameLen];
+    enum { Unseen, Object, Int } state;
+    long long last;
+    int changes;
+};
+Attr s_heroAttrs[kMaxAttrs] = {};
+Attr s_outside[kMaxOutside] = {};
+volatile LONG s_outsideCount = 0;
+Attr* s_grenadeAttr[kGrenadeSlots] = {};
+void* s_plainKeys[kKeyCache] = {};
+void* s_grenadeKeys[kMaxGrenadeKeys] = {};
+int s_grenadeKeyCount = 0;
+void* s_longType = nullptr;
+DWORD s_lastPoll = 0;
+
 void** s_heroDict = nullptr;
 volatile LONG s_heroId = 0;
 int s_heroIdOff = 0xac;
@@ -50,13 +93,80 @@ DWORD s_lastAttempt = 0;
 
 GameHook hkUpdate{ "", "Sight_logic", "Update", 0 };
 
+void Publish() {
+    bool on = g_MaxDefense;
+    s_slots.hp = on ? s_found.hp : nullptr;
+    s_slots.shield = on ? s_found.shield : nullptr;
+    s_slots.warcash = on ? s_found.warcash : nullptr;
+    s_slots.totalwarcash = on ? s_found.totalwarcash : nullptr;
+    s_slots.gscash = on ? s_found.gscash : nullptr;
+}
+
 void ForgetHero() {
-    s_slots.hp = nullptr;
-    s_slots.shield = nullptr;
-    s_slots.warcash = nullptr;
-    s_slots.totalwarcash = nullptr;
-    s_slots.gscash = nullptr;
     s_heroDict = nullptr;
+    s_found = {};
+    Publish();
+    for (auto& slot : s_slots.grenade) slot = nullptr;
+    for (auto& attr : s_grenadeAttr) attr = nullptr;
+    memset(s_heroAttrs, 0, sizeof(s_heroAttrs));
+    InterlockedExchange(&s_outsideCount, 0);
+    memset(s_outside, 0, sizeof(s_outside));
+}
+
+bool CopyName(const void* key, char* out) {
+    auto len = *(const intptr_t*)((const char*)key + kObSize);
+    if (len <= 0 || len >= kNameLen) return false;
+    const char* s = (const char*)key + kUnicodeData;
+    for (intptr_t i = 0; i < len; i++) {
+        if (s[i] < 0x21 || s[i] > 0x7e) return false;
+        out[i] = s[i];
+    }
+    out[len] = 0;
+    return true;
+}
+
+bool HasGrenade(const char* name) {
+    for (; *name; name++) {
+        if (!_strnicmp(name, "grenade", 7)) return true;
+    }
+    return false;
+}
+
+bool IsGrenadeCount(const char* name) {
+    if (!HasGrenade(name)) return false;
+    for (const char* other : { "Max", "CD", "Cd", "Time", "ID", "Id", "Type", "Skill", "Speed", "Range" }) {
+        if (strstr(name, other)) return false;
+    }
+    return true;
+}
+
+// Grenade-named attributes outside the hero dict are only logged: their owners die and the memory
+// is reused, so protecting those slots could freeze an unrelated value.
+void NoteOutside(void** slot, void* key, const char* name) {
+    if (name[0] != 'm' || name[1] != '_') return;
+    size_t hash = ((uintptr_t)key >> 4) & (kKeyCache - 1);
+    if (s_plainKeys[hash] == key) return;
+
+    bool known = false;
+    for (int i = 0; i < s_grenadeKeyCount; i++) known |= s_grenadeKeys[i] == key;
+    if (!known) {
+        char probe[kNameLen];
+        if (!CopyName(key, probe) || !HasGrenade(probe) || s_grenadeKeyCount >= kMaxGrenadeKeys) {
+            s_plainKeys[hash] = key;
+            return;
+        }
+        s_grenadeKeys[s_grenadeKeyCount++] = key;
+    }
+
+    LONG count = s_outsideCount;
+    for (LONG i = 0; i < count; i++) {
+        if (s_outside[i].slot == slot) return;
+    }
+    if (count >= kMaxOutside) return;
+    Attr& attr = s_outside[count];
+    if (!CopyName(key, attr.name)) return;
+    attr.slot = slot;
+    InterlockedExchange(&s_outsideCount, count + 1);
 }
 
 void UpdateDetour(void* self, void* method) {
@@ -77,15 +187,84 @@ void InspectLookup(void*** valueAddr, void* key) {
         const char* name = (const char*)key + kUnicodeData;
         if (!memcmp(name, "m_ID", 5)) {
             void* value = *slot;
-            if (value && s_heroId > 0 && *(int*)((char*)value + kLongDigit) == s_heroId) s_heroDict = slot;
+            if (value && s_heroId > 0 && *(int*)((char*)value + kLongDigit) == s_heroId) {
+                s_heroDict = slot;
+                s_longType = *(void**)((char*)value + kObType);
+            }
             return;
         }
-        if (!s_heroDict || slot <= s_heroDict || (char*)slot >= (char*)s_heroDict + kAttrWindow) return;
-        if (!memcmp(name, "m_HP", 5)) s_slots.hp = slot;
-        else if (!memcmp(name, "m_Shield", 9)) s_slots.shield = slot;
-        else if (!memcmp(name, "m_WarCash", 10)) s_slots.warcash = slot;
-        else if (!memcmp(name, "m_TotalGainWarCash", 19)) s_slots.totalwarcash = slot;
-        else if (!memcmp(name, "m_WarGSCash", 12)) s_slots.gscash = slot;
+        if (!s_heroDict) return;
+        if (slot <= s_heroDict || (char*)slot >= (char*)s_heroDict + kAttrWindow) {
+            NoteOutside(slot, key, name);
+            return;
+        }
+        if (!memcmp(name, "m_HP", 5)) s_found.hp = slot;
+        else if (!memcmp(name, "m_Shield", 9)) s_found.shield = slot;
+        else if (!memcmp(name, "m_WarCash", 10)) s_found.warcash = slot;
+        else if (!memcmp(name, "m_TotalGainWarCash", 19)) s_found.totalwarcash = slot;
+        else if (!memcmp(name, "m_WarGSCash", 12)) s_found.gscash = slot;
+
+        Attr& attr = s_heroAttrs[slot - s_heroDict];
+        if (!attr.slot && CopyName(key, attr.name)) attr.slot = slot;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+bool ReadInt(void** slot, long long& out) {
+    void* obj = *slot;
+    if (!obj || !s_longType || *(void**)((char*)obj + kObType) != s_longType) return false;
+    auto size = *(intptr_t*)((char*)obj + kObSize);
+    if (size < -1 || size > 1) return false;
+    long long digit = *(uint32_t*)((char*)obj + kLongDigit);
+    out = size == 0 ? 0 : size > 0 ? digit : -digit;
+    return true;
+}
+
+void TrackAttr(Attr& attr, const char* where) {
+    if (!attr.slot) return;
+    long long value = 0;
+    if (!ReadInt(attr.slot, value)) {
+        if (attr.state == Attr::Unseen) {
+            attr.state = Attr::Object;
+            ModLog("[GFR Mod] logic attr %s %s (not an int)\n", where, attr.name);
+        }
+        return;
+    }
+    if (attr.state != Attr::Int) {
+        attr.state = Attr::Int;
+        attr.last = value;
+        ModLog("[GFR Mod] logic attr %s %s = %lld\n", where, attr.name, value);
+        return;
+    }
+    if (value == attr.last) return;
+    if (attr.changes < kMaxChangeLogs) {
+        attr.changes++;
+        ModLog("[GFR Mod] logic attr %s %s: %lld -> %lld\n", where, attr.name, attr.last, value);
+    }
+    attr.last = value;
+}
+
+// Runs on the mod thread; the logic interpreter owns these objects, so every read is guarded.
+void PollAttrs() {
+    __try {
+        if (!s_heroDict) return;
+        for (auto& attr : s_heroAttrs) TrackAttr(attr, "hero");
+        LONG outside = s_outsideCount;
+        for (LONG i = 0; i < outside; i++) TrackAttr(s_outside[i], "other");
+
+        Attr* picked[kGrenadeSlots] = {};
+        int n = 0;
+        if (g_InfiniteGrenade) {
+            for (auto& attr : s_heroAttrs) {
+                if (n == kGrenadeSlots) break;
+                if (attr.state == Attr::Int && IsGrenadeCount(attr.name)) picked[n++] = &attr;
+            }
+        }
+        for (int i = 0; i < kGrenadeSlots; i++) {
+            if (s_grenadeAttr[i] == picked[i]) continue;
+            s_grenadeAttr[i] = picked[i];
+            s_slots.grenade[i] = picked[i] ? picked[i]->slot : nullptr;
+            if (picked[i]) ModLog("[GFR Mod] grenade: protecting hero attr %s\n", picked[i]->name);
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
@@ -111,14 +290,19 @@ struct Asm {
         Bytes({ 0xFF, 0x25, 0, 0, 0, 0 });
         Imm64(target);
     }
-    void Finish(uint8_t* out) {
-        for (auto& f : fixups) code[f.at] = (uint8_t)(labels[f.label] - (f.at + 1));
+    bool Finish(uint8_t* out) {
+        for (auto& f : fixups) {
+            size_t distance = labels[f.label] - (f.at + 1);
+            if (distance > 127) return false;
+            code[f.at] = (uint8_t)distance;
+        }
         memcpy(out, code.data(), code.size());
+        return true;
     }
 };
 
 // Performs the displaced lookup call, then reports the key and the slot it resolved to.
-void BuildLookupStub(uint8_t* out, const uint8_t* resume) {
+bool BuildLookupStub(uint8_t* out, const uint8_t* resume) {
     Asm a;
     a.Bytes({ 0x49, 0xBB }); a.Imm64(&s_saved);          // mov r11, &s_saved
     a.Bytes({ 0x4D, 0x89, 0x0B });                       // mov [r11], r9
@@ -138,12 +322,13 @@ void BuildLookupStub(uint8_t* out, const uint8_t* resume) {
     a.Bind(Asm::Done);
     a.Bytes({ 0x48, 0x85, 0xC0 });                       // test rax, rax
     a.JmpAbs(resume);
-    a.Finish(out);
+    return a.Finish(out);
 }
 
-// Keeps the old value when a smaller int is stored into the hero's HP or shield slot. Swapping the
-// two objects instead of skipping the store keeps the interpreter's reference counts balanced.
-void BuildStoreStub(uint8_t* out, const uint8_t* resume) {
+// Keeps the old value when a smaller int is stored into a protected slot. Swapping the two objects
+// instead of skipping the store keeps the interpreter's reference counts balanced. Toggles are
+// applied by nulling entries in s_slots, so the stub itself has no on/off check.
+bool BuildStoreStub(uint8_t* out, const uint8_t* resume) {
     Asm a;
     a.Bytes({ 0x53, 0x52 });                             // push rbx; push rdx
     a.Bytes({ 0x48, 0x89, 0xC3 });                       // mov rbx, rax
@@ -151,9 +336,6 @@ void BuildStoreStub(uint8_t* out, const uint8_t* resume) {
     a.Bytes({ 0x48, 0x85, 0xC9 });                       // test rcx, rcx
     a.Jcc(0x74, Asm::Done);
     a.Bytes({ 0x48, 0x85, 0xF6 });                       // test rsi, rsi
-    a.Jcc(0x74, Asm::Done);
-    a.Bytes({ 0x48, 0xBA }); a.Imm64(&g_MaxDefense);     // mov rdx, &g_MaxDefense
-    a.Bytes({ 0x80, 0x3A, 0x00 });                       // cmp byte [rdx], 0
     a.Jcc(0x74, Asm::Done);
     a.Bytes({ 0x48, 0xB8 }); a.Imm64(&s_slots);          // mov rax, &s_slots
     a.Bytes({ 0x48, 0x3B, 0x18 });                       // cmp rbx, [rax]       (hp)
@@ -165,6 +347,10 @@ void BuildStoreStub(uint8_t* out, const uint8_t* resume) {
     a.Bytes({ 0x48, 0x3B, 0x58, 0x20 });                 // cmp rbx, [rax+0x20] (totalwarcash)
     a.Jcc(0x74, Asm::Check);
     a.Bytes({ 0x48, 0x3B, 0x58, 0x28 });                 // cmp rbx, [rax+0x28] (gscash)
+    a.Jcc(0x74, Asm::Check);
+    a.Bytes({ 0x48, 0x3B, 0x58, 0x30 });                 // cmp rbx, [rax+0x30] (grenade 0)
+    a.Jcc(0x74, Asm::Check);
+    a.Bytes({ 0x48, 0x3B, 0x58, 0x38 });                 // cmp rbx, [rax+0x38] (grenade 1)
     a.Jcc(0x75, Asm::Done);
     a.Bind(Asm::Check);
     a.Bytes({ 0x48, 0x8B, 0x41, 0x08 });                 // mov rax, [rcx+8]      old type
@@ -191,7 +377,7 @@ void BuildStoreStub(uint8_t* out, const uint8_t* resume) {
     a.Bytes({ 0x48, 0x89, 0x33 });                       // mov [rbx], rsi
     a.Bytes({ 0x5A, 0x5B });                             // pop rdx; pop rbx
     a.JmpAbs(resume);
-    a.Finish(out);
+    return a.Finish(out);
 }
 
 uint8_t* FindUnique(HMODULE module, const char* pattern, const char* what) {
@@ -433,8 +619,10 @@ void InstallLogicHooks() {
         ModLog("[GFR Mod] godmode: no free memory near m1logic4.dll for the stubs\n");
         return;
     }
-    BuildLookupStub(stubs, lookup + kSiteLen);
-    BuildStoreStub(stubs + kStubSize, store + kSiteLen);
+    if (!BuildLookupStub(stubs, lookup + kSiteLen) || !BuildStoreStub(stubs + kStubSize, store + kSiteLen)) {
+        ModLog("[GFR Mod] godmode: a stub jump is out of short range, not patching\n");
+        return;
+    }
 
     if (!PatchSite(lookup, stubs, "lookup") || !PatchSite(store, stubs + kStubSize, "store")) {
         RestorePatches();
@@ -463,6 +651,12 @@ void Godmode::Tick() {
                 }
             } __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
+        Publish();
+        DWORD now = GetTickCount();
+        if (now - s_lastPoll >= kPollMs) {
+            s_lastPoll = now;
+            PollAttrs();
+        }
         return;
     }
     if (s_state != State::Pending || !g_HooksInstalled.load(std::memory_order_acquire)) return;
@@ -479,6 +673,6 @@ void Godmode::Shutdown() {
 void Godmode::LogStatus() {
     const char* state = s_state == State::Installed ? "installed" : s_state == State::Failed ? "FAILED" : "pending";
     ModLog("[GFR Mod] godmode: %s heroId=%ld hp=%p shield=%p cash=%p gscash=%p blocked=%ld\n",
-        state, s_heroId, (void*)s_slots.hp, (void*)s_slots.shield,
-        (void*)s_slots.warcash, (void*)s_slots.gscash, s_slots.blocked);
+        state, s_heroId, (void*)s_found.hp, (void*)s_found.shield,
+        (void*)s_found.warcash, (void*)s_found.gscash, s_slots.blocked);
 }
