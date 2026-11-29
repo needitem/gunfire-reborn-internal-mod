@@ -69,12 +69,12 @@ void HandleHotkeys() {
 void TickFeatures() {
     static DWORD lastSpeedCheck = 0;
     __try {
-        auto localPlayer = GetLocalPlayer();
-
         DWORD now = GetTickCount();
-        if (g_SpeedBoost && localPlayer && now - lastSpeedCheck > kSpeedCheckIntervalMs) {
-            lastSpeedCheck = now;
-            if (GetPlayerSpeed(localPlayer) != g_BoostedSpeed) SetPlayerSpeed(localPlayer, g_BoostedSpeed);
+        if (g_SpeedBoost && now - lastSpeedCheck > kSpeedCheckIntervalMs) {
+            if (auto localPlayer = GetLocalPlayer()) {
+                lastSpeedCheck = now;
+                if (GetPlayerSpeed(localPlayer) != g_BoostedSpeed) SetPlayerSpeed(localPlayer, g_BoostedSpeed);
+            }
         }
 
         Godmode::Tick();

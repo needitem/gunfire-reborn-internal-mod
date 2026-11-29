@@ -105,8 +105,16 @@ bool GetCameraRay(Vector3& pos, Vector3& forward) {
     return il2::Get(s_GetPosition, transform, pos) && il2::Get(s_GetForward, transform, forward);
 }
 
+// The direct icall skips a reflection invoke and a boxed Vector3 per call; the aimbot asks once per monster per tick.
 bool GetTransformPosition(void* transform, Vector3& out) {
-    return transform && il2::Get(s_GetPosition, transform, out);
+    if (!transform) return false;
+    if (!g_GetPositionInjected) return il2::Get(s_GetPosition, transform, out);
+    __try {
+        g_GetPositionInjected(transform, &out);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 void SetPlayerSpeed(Il2CppObject* localPlayer, int speed) {
