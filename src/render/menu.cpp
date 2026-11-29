@@ -22,6 +22,10 @@ void RenderMenu() {
     if (g_FastBullet) {
         ImGui::SliderFloat("Bullet Speed", &g_BulletSpeedMultiplier, 1.0f, 200.0f);
     }
+    ImGui::Checkbox("Rapid Fire [F10]", &g_RapidFire);
+    if (g_RapidFire) {
+        ImGui::SliderFloat("Fire Rate", &g_FireRateMultiplier, 1.5f, 10.0f);
+    }
 
     ImGui::Separator();
     ImGui::Text("=== Weapon Feel ===");

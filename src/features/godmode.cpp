@@ -22,11 +22,16 @@ constexpr int kUnicodeData = 0x30;
 constexpr int kLongDigit = 0x18;
 constexpr DWORD kInstallRetryMs = 2000;
 
-// Layout is read by the store stub: hp +0x0, shield +0x8, blocked +0x10.
+// Layout is read by the store stub: hp +0x0, shield +0x8, blocked +0x10, pad +0x14,
+// warcash +0x18, totalwarcash +0x20, gscash +0x28.
 struct Slots {
     void** hp;
     void** shield;
     volatile LONG blocked;
+    int _pad;
+    void** warcash;
+    void** totalwarcash;
+    void** gscash;
 };
 Slots s_slots = {};
 void** s_heroDict = nullptr;
@@ -48,6 +53,9 @@ GameHook hkUpdate{ "", "Sight_logic", "Update", 0 };
 void ForgetHero() {
     s_slots.hp = nullptr;
     s_slots.shield = nullptr;
+    s_slots.warcash = nullptr;
+    s_slots.totalwarcash = nullptr;
+    s_slots.gscash = nullptr;
     s_heroDict = nullptr;
 }
 
@@ -75,6 +83,9 @@ void InspectLookup(void*** valueAddr, void* key) {
         if (!s_heroDict || slot <= s_heroDict || (char*)slot >= (char*)s_heroDict + kAttrWindow) return;
         if (!memcmp(name, "m_HP", 5)) s_slots.hp = slot;
         else if (!memcmp(name, "m_Shield", 9)) s_slots.shield = slot;
+        else if (!memcmp(name, "m_WarCash", 10)) s_slots.warcash = slot;
+        else if (!memcmp(name, "m_TotalGainWarCash", 19)) s_slots.totalwarcash = slot;
+        else if (!memcmp(name, "m_WarGSCash", 12)) s_slots.gscash = slot;
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
@@ -145,9 +156,15 @@ void BuildStoreStub(uint8_t* out, const uint8_t* resume) {
     a.Bytes({ 0x80, 0x3A, 0x00 });                       // cmp byte [rdx], 0
     a.Jcc(0x74, Asm::Done);
     a.Bytes({ 0x48, 0xB8 }); a.Imm64(&s_slots);          // mov rax, &s_slots
-    a.Bytes({ 0x48, 0x3B, 0x18 });                       // cmp rbx, [rax]
+    a.Bytes({ 0x48, 0x3B, 0x18 });                       // cmp rbx, [rax]       (hp)
     a.Jcc(0x74, Asm::Check);
-    a.Bytes({ 0x48, 0x3B, 0x58, 0x08 });                 // cmp rbx, [rax+8]
+    a.Bytes({ 0x48, 0x3B, 0x58, 0x08 });                 // cmp rbx, [rax+8]    (shield)
+    a.Jcc(0x74, Asm::Check);
+    a.Bytes({ 0x48, 0x3B, 0x58, 0x18 });                 // cmp rbx, [rax+0x18] (warcash)
+    a.Jcc(0x74, Asm::Check);
+    a.Bytes({ 0x48, 0x3B, 0x58, 0x20 });                 // cmp rbx, [rax+0x20] (totalwarcash)
+    a.Jcc(0x74, Asm::Check);
+    a.Bytes({ 0x48, 0x3B, 0x58, 0x28 });                 // cmp rbx, [rax+0x28] (gscash)
     a.Jcc(0x75, Asm::Done);
     a.Bind(Asm::Check);
     a.Bytes({ 0x48, 0x8B, 0x41, 0x08 });                 // mov rax, [rcx+8]      old type
@@ -461,6 +478,7 @@ void Godmode::Shutdown() {
 
 void Godmode::LogStatus() {
     const char* state = s_state == State::Installed ? "installed" : s_state == State::Failed ? "FAILED" : "pending";
-    ModLog("[GFR Mod] godmode: logic hooks %s heroId=%ld heroDict=%p hpSlot=%p shieldSlot=%p blocked=%ld\n",
-        state, s_heroId, (void*)s_heroDict, (void*)s_slots.hp, (void*)s_slots.shield, s_slots.blocked);
+    ModLog("[GFR Mod] godmode: %s heroId=%ld hp=%p shield=%p cash=%p gscash=%p blocked=%ld\n",
+        state, s_heroId, (void*)s_slots.hp, (void*)s_slots.shield,
+        (void*)s_slots.warcash, (void*)s_slots.gscash, s_slots.blocked);
 }

@@ -25,6 +25,8 @@ const struct {
     { VK_F6, &g_FastBullet },
     { VK_F7, &g_MaxDefense },
     { VK_F8, &g_AlwaysWeakHit },
+    { VK_F10, &g_RapidFire },
+    { VK_F11, &g_NoCooldown },
 };
 
 bool Pressed(int key) {
@@ -47,9 +49,9 @@ void ToggleSpeedBoost() {
 }
 
 void LogCompactStatus() {
-    ModLog("[GFR Mod] aim=%d ammo=%d god=%d norecoil=%d nospread=%d speed=%d weak=%d fast=%d\n",
+    ModLog("[GFR Mod] aim=%d ammo=%d god=%d norecoil=%d nospread=%d speed=%d weak=%d fast=%d nocd=%d rapid=%d\n",
         g_SilentAimEnabled, g_InfiniteAmmo, g_MaxDefense, g_NoRecoil, g_NoSpread,
-        g_SpeedBoost, g_AlwaysWeakHit, g_FastBullet);
+        g_SpeedBoost, g_AlwaysWeakHit, g_FastBullet, g_NoCooldown, g_RapidFire);
 }
 
 void HandleHotkeys() {

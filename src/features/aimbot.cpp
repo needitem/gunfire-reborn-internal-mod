@@ -33,6 +33,7 @@ GameHook hkEnableCtrl{ "SkillBolt", "RayCastCartoon", "EnableCtrl", 16 };
 GameHook hkEnable{ "SkillBolt", "RayCastCartoon", "Enable", 14 };
 
 GameHook hkPartIndex{ "", "Mon_Hit_Part", "GetIndexByPartName", 1 };
+GameHook hkGetPerformCD{ "", "CoolDownManager", "GetPerformCD", 2 };
 
 // GO_ENUM.MONSTER_PART values; 0 means the name matched no part.
 constexpr int kPartWeakness = 2;
@@ -150,6 +151,12 @@ float BulletSpeed(float speed) {
     return g_FastBullet ? speed * g_BulletSpeedMultiplier : speed;
 }
 
+float GetPerformCDDetour(void* self, int a, float b, void* method) {
+    hkGetPerformCD.Hit();
+    float cd = hkGetPerformCD.Orig<float (*)(void*, int, float, void*)>()(self, a, b, method);
+    return g_RapidFire ? cd / g_FireRateMultiplier : cd;
+}
+
 void EnableCtrlDetour(void* self, void* skill, Vector3* start, Vector3* showStart, Vector3* end,
     int pierce, float distance, float speed, int targetType, void* effect, float liveTime,
     void* trailEffect, float effectLiveTime, float radius, float flyOverDis, int passId, int extCheck) {
@@ -177,6 +184,7 @@ void Aimbot::Init() {
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
     AddHook(hkEnable, &EnableDetour);
     AddHook(hkPartIndex, &PartIndexDetour);
+    AddHook(hkGetPerformCD, &GetPerformCDDetour);
 }
 
 void Aimbot::Tick() {
