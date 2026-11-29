@@ -14,8 +14,11 @@ struct Target {
 };
 Target s_target = {};
 
+constexpr float kFallbackHeightOffset = 1.2f;
+
 struct ScanStats {
     int monsters, noBodyPart, noWeakPoint, outOfFov, occluded;
+    int weakHit, fallbackHit;
     bool hasTarget;
 };
 ScanStats s_stats = {};
@@ -87,11 +90,19 @@ void Scan(const Vector3& camPos, const Vector3& camFwd) {
 
         Vector3 pos;
         void* aimTrans = GetAimTransform(bodyPart);
+        bool usedFallback = false;
         if (!aimTrans) {
             auto gameTrans = *(void**)((char*)monster + g_Off.gameTrans);
             aimTrans = gameTrans;
+            usedFallback = true;
         }
         if (!GetTransformPosition(aimTrans, pos)) { stats.noWeakPoint++; continue; }
+        if (usedFallback) {
+            pos.y += kFallbackHeightOffset;
+            stats.fallbackHit++;
+        } else {
+            stats.weakHit++;
+        }
 
         Vector3 to = { pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z };
         float dist = sqrtf(to.x * to.x + to.y * to.y + to.z * to.z);
@@ -176,7 +187,7 @@ void Aimbot::ClearTarget() {
 }
 
 void Aimbot::LogStatus() {
-    ModLog("[GFR Mod] aimbot: monsters=%d noBodyPart=%d noWeakPoint=%d outOfFov=%d occluded=%d target=%d | redirects=%ld misses=%ld\n",
-        s_stats.monsters, s_stats.noBodyPart, s_stats.noWeakPoint, s_stats.outOfFov, s_stats.occluded,
+    ModLog("[GFR Mod] aimbot: monsters=%d weak=%d fallback=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
+        s_stats.monsters, s_stats.weakHit, s_stats.fallbackHit, s_stats.noWeakPoint, s_stats.outOfFov,
         s_stats.hasTarget ? 1 : 0, s_redirects, s_misses);
 }
