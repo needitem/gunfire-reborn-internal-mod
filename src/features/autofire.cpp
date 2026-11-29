@@ -23,16 +23,6 @@ bool InGameplay() {
     CURSORINFO info = { sizeof(info) };
     return GetCursorInfo(&info) && !(info.flags & CURSOR_SHOWING);
 }
-
-// One shot takes a release and a press, so each switch gets half the weapon's Rapid Fire cooldown when
-// that is shorter than the configured interval. The game needs a frame to see each state.
-constexpr int kMinSwitchMs = 17;
-DWORD SwitchIntervalMs() {
-    int interval = g_AutoFireIntervalMs;
-    int cooldown = Aimbot::RapidFireCooldownMs();
-    if (cooldown > 0 && cooldown / 2 < interval) interval = cooldown / 2;
-    return (DWORD)(interval < kMinSwitchMs ? kMinSwitchMs : interval);
-}
 }
 
 void AutoFire::Tick() {
@@ -46,7 +36,7 @@ void AutoFire::Tick() {
         return;
     }
     DWORD now = GetTickCount();
-    if (now - s_lastSwitch < SwitchIntervalMs()) return;
+    if (now - s_lastSwitch < (DWORD)g_AutoFireIntervalMs) return;
     s_lastSwitch = now;
     SendButton(s_releasedByMod);
 }

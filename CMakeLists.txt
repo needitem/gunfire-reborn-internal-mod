@@ -53,7 +53,6 @@ set(MOD_SOURCES
     src/features/ammo.cpp
     src/features/autofire.cpp
     src/features/jump.cpp
-    src/features/relic.cpp
     src/features/norecoil.cpp
     src/features/esp.cpp
     src/hooks/hooks.cpp

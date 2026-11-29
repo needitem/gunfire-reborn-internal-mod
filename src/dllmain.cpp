@@ -138,7 +138,6 @@ void MainThread(HMODULE hModule) {
     Ammo::Init();
     NoRecoil::Init();
     InfiniteJump::Init();
-    RelicUpgrade::Init();
 
     InstallHooks();
     if (!InstallDX11Hooks()) ModLog("[GFR Mod] DX11 hooks failed, menu and ESP disabled\n");

@@ -51,13 +51,9 @@ constexpr const char* kOnDownClasses[] = {
 };
 constexpr int kOnDownClassCount = sizeof(kOnDownClasses) / sizeof(kOnDownClasses[0]);
 GameHook hkOnDown[kOnDownClassCount];
-volatile LONG s_onDownLogs = 0;
-float s_lastLoggedCD = 0.0f;
 
 int s_performCDOffset = 0x34;
 constexpr float kUnwritten = -12345.0f;
-constexpr int kMaxCDLogs = 12;
-volatile LONG s_cdLogs = 0;
 
 // GO_ENUM.MONSTER_PART values; 0 means the name matched no part.
 constexpr int kPartWeakness = 2;
@@ -189,10 +185,6 @@ void ScalePerformCD(int index, void* self, void* method) {
     if (*cd == kUnwritten) { *cd = before; return; }
     float computed = *cd;
     if (computed > 0.0f) *cd = RapidFireCooldown(computed);
-    if (s_cdLogs < kMaxCDLogs) {
-        InterlockedIncrement(&s_cdLogs);
-        ModLog("[GFR Mod] rapidfire: %s cooldown %.4f -> %.4f\n", kShootClasses[index], computed, *cd);
-    }
 }
 
 // Every weapon's OnDown fires only when Time.time - LastAttTime has passed PerformCD. Something rewrites
@@ -201,18 +193,8 @@ void ScalePerformCD(int index, void* self, void* method) {
 thread_local int t_onDownDepth = 0;
 GameHook hkOnDownFunc{ "", "ASBaseShoot", "OnDownFunc", 0 };
 int s_onDownDelayOffset = 0x16c;
-// AttackSkillBase.Prop (0x40) holds LastAttTime at +0x14.
-float LastAttackTime(void* self) {
-    void* prop = *(void**)((char*)self + 0x40);
-    return prop ? *(float*)((char*)prop + 0x14) : 0.0f;
-}
-float s_traceCD = 0.0f;
-int s_traceLogs = 0, s_traceTotal = 0;
-constexpr int kMaxTraceLogs = 25, kMaxTraceTotal = 300;
-
-// Cooldown of the weapon that last checked its trigger, after scaling. Auto Fire paces its clicks to it.
-volatile LONG s_shortenedCooldownMs = 0;
-// The same weapon's scaled cooldown as a fraction of its own, for the logic's frame-based mirror.
+// Scaled cooldown of the weapon that last checked its trigger, as a fraction of its own, for the logic's
+// frame-based mirror.
 float s_cooldownScale = 1.0f;
 bool ScaledOnDown(int index, void* self, void* method) {
     GameHook& hook = hkOnDown[index];
@@ -223,30 +205,13 @@ bool ScaledOnDown(int index, void* self, void* method) {
     float original = *cd;
     if (original <= 0.0f) return orig(self, method);
     float shortened = RapidFireCooldown(original);
-    s_shortenedCooldownMs = (LONG)(shortened * 1000.0f);
     s_cooldownScale = shortened / original;
     if (shortened >= original) return orig(self, method);
     *cd = shortened;
-    float lastBefore = LastAttackTime(self);
     t_onDownDepth++;
     bool result = orig(self, method);
     t_onDownDepth--;
-    float cdAfter = *cd;
     if (*cd == shortened) *cd = original;
-    // Diagnostic: one line per shot, with a fresh budget for each weapon.
-    float lastAfter = LastAttackTime(self);
-    if (s_traceCD != original) { s_traceCD = original; s_traceLogs = 0; }
-    if (lastAfter != lastBefore && s_traceLogs < kMaxTraceLogs && s_traceTotal < kMaxTraceTotal) {
-        s_traceLogs++;
-        s_traceTotal++;
-        ModLog("[GFR Mod] firetrace: t=%lu %s cd=%.4f->%.4f after=%.4f gap=%.3f autofire=%d\n", GetTickCount(),
-            kOnDownClasses[index], original, shortened, cdAfter, lastAfter - lastBefore, g_AutoFire ? 1 : 0);
-    }
-    if (s_onDownLogs < kMaxCDLogs && s_lastLoggedCD != original) {
-        s_lastLoggedCD = original;
-        InterlockedIncrement(&s_onDownLogs);
-        ModLog("[GFR Mod] rapidfire: %s fire check cooldown %.4f -> %.4f\n", kOnDownClasses[index], original, shortened);
-    }
     return result;
 }
 
@@ -304,11 +269,6 @@ void EnableDetour(void* self, void* skill, Vector3* start, Vector3* checkStart, 
     hkEnable.Orig<Enable_t>()(self, skill, start, checkStart, end, pierce, distance, BulletSpeed(speed),
         targetType, effect, liveTime, trailEffect, effectLiveTime, radius, flyOverDis);
 }
-}
-
-int Aimbot::RapidFireCooldownMs() {
-    if (!g_RapidFire) return 0;
-    return (int)s_shortenedCooldownMs;
 }
 
 float Aimbot::RapidFireScale() {

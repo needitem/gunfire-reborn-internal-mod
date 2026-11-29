@@ -9,8 +9,7 @@ void Init();
 void Tick();
 void ClearTarget();
 void LogStatus();
-// Scaled cooldown of the weapon in use, or 0 while Rapid Fire is off or no weapon has fired yet.
-int RapidFireCooldownMs();
+// Rapid Fire cooldown of the weapon in use as a fraction of its own; 1 while off.
 float RapidFireScale();
 }
 
@@ -34,11 +33,6 @@ void Shutdown();
 namespace InfiniteJump {
 void Init();
 void Tick();
-}
-
-// Works from its own main-thread hook, so it has no Tick.
-namespace RelicUpgrade {
-void Init();
 }
 
 namespace NoRecoil {
