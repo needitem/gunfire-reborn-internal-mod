@@ -16,16 +16,14 @@ Target s_target = {};
 
 struct ScanStats {
     int monsters, noBodyPart, noWeakPoint, outOfFov, occluded;
-    int weakHit, centerHit, fieldHit;
+    int weakFound, noWeakBone;
     bool hasTarget;
 };
 ScanStats s_stats = {};
 volatile LONG s_redirects = 0;
 volatile LONG s_misses = 0;
 
-int s_headWeakOff = 0x50;
-int s_selfWeakOff = 0x40;
-int s_headCenterOff = 0x60;
+Il2CppMethod* s_GetWeakTrans = nullptr;
 
 Il2CppMethod* s_ListGetCount = nullptr;
 Il2CppMethod* s_ListGetItem = nullptr;
@@ -52,14 +50,16 @@ bool GetTarget(Vector3& out) {
     return valid;
 }
 
-void* GetAimTransform(void* bodyPart, ScanStats& stats) {
-    void* trans = *(void**)((char*)bodyPart + s_headWeakOff);
-    if (trans) { stats.fieldHit++; return trans; }
-    trans = *(void**)((char*)bodyPart + s_selfWeakOff);
-    if (trans) { stats.fieldHit++; return trans; }
-    trans = *(void**)((char*)bodyPart + s_headCenterOff);
-    if (trans) { stats.fieldHit++; return trans; }
-    return nullptr;
+// The weak point fields on OCBodyPart are lazy caches, so ask the game to resolve them.
+// A monster with no weak point bone gets its root transform back; that is not a weak point.
+void* GetWeakTransform(void* monster, void* bodyPart, ScanStats& stats) {
+    bool mainPlayerPath = false, requireActive = false, useOverride = false;
+    void* args[] = { &mainPlayerPath, &requireActive, &useOverride };
+    void* trans = il2::Invoke(s_GetWeakTrans, bodyPart, args);
+    if (!trans) { stats.noWeakPoint++; return nullptr; }
+    if (trans == *(void**)((char*)monster + g_Off.gameTrans)) { stats.noWeakBone++; return nullptr; }
+    stats.weakFound++;
+    return trans;
 }
 
 void Scan(const Vector3& camPos, const Vector3& camFwd) {
@@ -88,8 +88,8 @@ void Scan(const Vector3& camPos, const Vector3& camFwd) {
         if (!bodyPart) { stats.noBodyPart++; continue; }
 
         Vector3 pos;
-        void* aimTrans = GetAimTransform(bodyPart, stats);
-        if (!aimTrans) { stats.noWeakPoint++; continue; }
+        void* aimTrans = GetWeakTransform(monster, bodyPart, stats);
+        if (!aimTrans) continue;
         if (!GetTransformPosition(aimTrans, pos)) { stats.noWeakPoint++; continue; }
 
         Vector3 to = { pos.x - camPos.x, pos.y - camPos.y, pos.z - camPos.z };
@@ -146,13 +146,8 @@ void EnableDetour(void* self, void* skill, Vector3* start, Vector3* checkStart, 
 
 void Aimbot::Init() {
     auto bodyPartClass = il2::Class(g_ImgCSharp, "", "OCBodyPart");
-    if (bodyPartClass) {
-        s_selfWeakOff = il2::FieldOffset(bodyPartClass, "selfWeak", s_selfWeakOff);
-        s_headWeakOff = il2::FieldOffset(bodyPartClass, "headWeak", s_headWeakOff);
-        s_headCenterOff = il2::FieldOffset(bodyPartClass, "headCenter", s_headCenterOff);
-        ModLog("[GFR Mod] OCBodyPart offsets: selfWeak=0x%x headWeak=0x%x headCenter=0x%x\n",
-            s_selfWeakOff, s_headWeakOff, s_headCenterOff);
-    }
+    s_GetWeakTrans = il2::Method(bodyPartClass, "GetWeakTrans", 3);
+    ModLog("[GFR Mod] aimbot: GetWeakTrans(3) %s\n", s_GetWeakTrans ? "resolved" : "MISSING");
 
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
     AddHook(hkEnable, &EnableDetour);
@@ -175,7 +170,7 @@ void Aimbot::ClearTarget() {
 }
 
 void Aimbot::LogStatus() {
-    ModLog("[GFR Mod] aimbot: monsters=%d weakFound=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
-        s_stats.monsters, s_stats.fieldHit, s_stats.noWeakPoint, s_stats.outOfFov,
+    ModLog("[GFR Mod] aimbot: monsters=%d weakFound=%d noWeakBone=%d noWeak=%d outFov=%d target=%d | redirects=%ld misses=%ld\n",
+        s_stats.monsters, s_stats.weakFound, s_stats.noWeakBone, s_stats.noWeakPoint, s_stats.outOfFov,
         s_stats.hasTarget ? 1 : 0, s_redirects, s_misses);
 }
