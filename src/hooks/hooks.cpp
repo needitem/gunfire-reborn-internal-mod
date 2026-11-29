@@ -37,7 +37,6 @@ bool InstallHooks() {
         if (h.nativeRva != 0) {
             auto base = (uintptr_t)GetModuleHandleA("GameAssembly.dll");
             target = (void*)(base + h.nativeRva);
-            ModLog("[GFR Mod] %s.%s using native RVA 0x%llx\n", h.klass, h.method, (unsigned long long)h.nativeRva);
         } else {
             target = il2::Resolve(g_ImgCSharp, h.ns, h.klass, h.method, h.argc);
         }

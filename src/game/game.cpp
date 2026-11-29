@@ -142,12 +142,12 @@ void AutoPickup() {
         il2cpp_field_static_get_value(g_PlayerDictField, &playerDict);
         if (!playerDict) return;
 
-        // Dictionary<int, NewPlayerObject>: entries array at 0x18, count at 0x20, 24-byte entries
         auto entries = *(Il2CppObject**)((char*)playerDict + 0x18);
         int dictCount = *(int*)((char*)playerDict + 0x20);
-        if (!entries || dictCount <= 0 || dictCount > 500) return;
+        if (!entries || dictCount <= 0 || dictCount > 2000) return;
 
         int scanCount = dictCount + 50;
+        __try { int cap = *(int*)((char*)entries + 0x18); if (cap > 0 && cap <= 2000) scanCount = cap; } __except (EXCEPTION_EXECUTE_HANDLER) {}
         if (scanCount > 500) scanCount = 500;
 
         Il2CppObject* playerTrans = nullptr;

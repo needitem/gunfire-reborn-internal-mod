@@ -13,13 +13,9 @@ void LogStatus();
 
 namespace Godmode {
 void Init();
-void Tick(Il2CppObject* localPlayer);
-void LogStatus();
-}
-
-namespace Cooldown {
-void Init();
 void Tick();
+void Shutdown();
+void LogStatus();
 }
 
 namespace Ammo {

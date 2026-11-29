@@ -8,7 +8,8 @@ enum class ESPType {
     SecretPortal,    // Teleport portal to secret room
     TreasureBox,     // Treasure chest
     EventBox,        // Event/special box
-    NPC              // Generic NPC (shop/smith/campfire/etc)
+    NPC,             // Generic NPC (shop/smith/campfire/etc)
+    Unknown          // Unclassified NPC-category entity
 };
 
 struct ESPObject {

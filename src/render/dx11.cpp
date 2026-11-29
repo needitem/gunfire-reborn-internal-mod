@@ -66,14 +66,8 @@ void InitImGui(IDXGISwapChain* swapChain) {
 }
 
 HRESULT __stdcall HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
-    static bool firstCall = true;
-    if (firstCall) {
-        ModLog("[GFR Mod] HookedPresent called! swapChain=%p\n", swapChain);
-        firstCall = false;
-    }
     if (!g_ImGuiInitialized) {
         InitImGui(swapChain);
-        ModLog("[GFR Mod] ImGui init result: %s\n", g_ImGuiInitialized ? "OK" : "FAILED");
     }
     
     static bool homeWasPressed = false;
@@ -83,8 +77,7 @@ HRESULT __stdcall HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UI
     }
     homeWasPressed = homePressed;
     
-    bool altPressed = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-    g_ESPEnabled = altPressed;
+    g_ESPEnabled = true;
     
     if (g_MenuVisible || g_ESPEnabled) {
         ImGui_ImplDX11_NewFrame();

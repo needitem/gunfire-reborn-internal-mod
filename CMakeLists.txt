@@ -51,7 +51,6 @@ set(MOD_SOURCES
     src/features/settings.cpp
     src/features/aimbot.cpp
     src/features/godmode.cpp
-    src/features/cooldown.cpp
     src/features/ammo.cpp
     src/features/norecoil.cpp
     src/features/esp.cpp

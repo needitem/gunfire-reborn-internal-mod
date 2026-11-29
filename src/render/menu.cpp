@@ -47,9 +47,8 @@ void RenderMenu() {
 
     ImGui::Separator();
     ImGui::Text("=== ESP ===");
-    ImGui::Text("Hold ALT to show ESP");
     ImGui::Checkbox("Show NPC (Shop/Smith/etc)", &g_ShowNPCESP);
-    ImGui::Text("Shows: Secret Rooms, Treasure/Event Box, NPC");
+    ImGui::Text("Secret Rooms, Treasure/Event Box, NPC");
     AcquireSRWLockShared(&g_ESPLock);
     ImGui::Text("Detected: %zu objects", g_ESPObjects.size());
     ReleaseSRWLockShared(&g_ESPLock);
@@ -136,6 +135,13 @@ static void DrawESPIcon(ImDrawList* drawList, float cx, float cy, float size, ES
         drawList->AddLine(ImVec2(cx, cy + size * 0.9f), ImVec2(cx - size * 0.5f, cy + size * 1.45f), outlineColor, 2.0f);
         drawList->AddLine(ImVec2(cx, cy + size * 0.9f), ImVec2(cx + size * 0.5f, cy + size * 1.45f), outlineColor, 2.0f);
         break;
+
+    case ESPType::Unknown:
+        // Question mark circle
+        drawList->AddCircleFilled(ImVec2(cx, cy), size * 0.8f, color, 16);
+        drawList->AddCircle(ImVec2(cx, cy), size * 0.8f, outlineColor, 16, 2.0f);
+        drawList->AddText(ImVec2(cx - size * 0.3f, cy - size * 0.5f), outlineColor, "?");
+        break;
     }
 }
 
@@ -192,6 +198,10 @@ void RenderESPOverlay() {
                 case ESPType::NPC:
                     fillColor = IM_COL32(70, 130, 180, 200);    // Steel Blue
                     outlineColor = IM_COL32(173, 216, 230, 255); // Light Blue
+                    break;
+                case ESPType::Unknown:
+                    fillColor = IM_COL32(180, 180, 50, 200);    // Dark Yellow
+                    outlineColor = IM_COL32(255, 255, 100, 255); // Yellow
                     break;
                 default:
                     fillColor = IM_COL32(128, 128, 128, 200);

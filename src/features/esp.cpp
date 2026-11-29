@@ -112,13 +112,6 @@ void ResolveFightTypesFromGame() {
         return;
     }
 
-    if (il2cpp_class_get_namespace && il2cpp_class_get_name) {
-        const char* ns = il2cpp_class_get_namespace(fightTypeClass);
-        const char* cn = il2cpp_class_get_name(fightTypeClass);
-        ModLog("[GFR Mod] FightType resolver: using class %s.%s\n",
-            (ns && ns[0]) ? ns : "<global>", cn ? cn : "<unknown>");
-    }
-
     g_FightTypeRuntime.hasNpcEvent = false;
     g_FightTypeRuntime.rewardTypes.clear();
     g_FightTypeRuntime.serviceNpcTypes.clear();
@@ -130,7 +123,6 @@ void ResolveFightTypesFromGame() {
         resolvedCount++;
         g_FightTypeRuntime.npcEvent = npcEventValue;
         g_FightTypeRuntime.hasNpcEvent = true;
-        ModLog("[GFR Mod] FightType NWARRIOR_NPC_EVENT = 0x%08X (%d)\n", npcEventValue, npcEventValue);
     }
 
     const std::array<const char*, 12> rewardNames = {
@@ -152,7 +144,6 @@ void ResolveFightTypesFromGame() {
         if (TryReadFightTypeField(fightTypeClass, rewardNames[i], &value)) {
             resolvedCount++;
             g_FightTypeRuntime.rewardTypes.push_back(value);
-            ModLog("[GFR Mod] FightType %s = 0x%08X (%d)\n", rewardNames[i], value, value);
         }
     }
 
@@ -175,14 +166,13 @@ void ResolveFightTypesFromGame() {
         if (TryReadFightTypeField(fightTypeClass, serviceNpcNames[i], &value)) {
             resolvedCount++;
             g_FightTypeRuntime.serviceNpcTypes.push_back(value);
-            ModLog("[GFR Mod] FightType %s = 0x%08X (%d)\n", serviceNpcNames[i], value, value);
         }
     }
 
     g_FightTypeRuntime.resolvedFromGame = (resolvedCount > 0);
     if (g_FightTypeRuntime.resolvedFromGame) {
         g_FightTypeRuntime.fallbackLogged = false;
-        ModLog("[GFR Mod] FightType resolver: loaded %d enum values from game metadata\n", resolvedCount);
+        ModLog("[GFR Mod] FightType: %d enum values loaded\n", resolvedCount);
     } else {
         if (!g_FightTypeRuntime.fallbackLogged) {
             ModLog("[GFR Mod] FightType resolver: no enum values loaded, dynamic mapping unavailable\n");
@@ -197,18 +187,13 @@ bool IsNpcFightTypeCategory(int fightType) {
 
 bool IsSecretWallSid(int sid, int fightType) {
     if (!IsNpcFightTypeCategory(fightType)) return false;
-    return sid == SID_SECRET_WALL ||
-           sid == SID_SECRET_WALL_2 ||
-           sid == SID_SECRET_WALL_3 ||
-           sid == SID_SECRET_WALL_4 ||
-           sid == SID_SECRET_WALL_5;
+    return sid >= 1015 && sid <= 1060 &&
+           sid != SID_SECRET_PORTAL && sid != SID_SECRET_PORTAL_2 && sid != SID_SECRET_PORTAL_3;
 }
 
 bool IsSecretPortalSid(int sid, int fightType) {
     if (!IsNpcFightTypeCategory(fightType)) return false;
-    return sid == SID_SECRET_PORTAL ||
-           sid == SID_SECRET_PORTAL_2 ||
-           sid == SID_SECRET_PORTAL_3;
+    return sid == SID_SECRET_PORTAL || sid == SID_SECRET_PORTAL_2 || sid == SID_SECRET_PORTAL_3;
 }
 
 bool IsRewardNpcFightType(int fightType) {
@@ -233,6 +218,7 @@ const char* GetTypeFallbackName(ESPType type) {
     case ESPType::TreasureBox: return "Treasure Box";
     case ESPType::EventBox: return "Event Box";
     case ESPType::NPC: return "NPC";
+    case ESPType::Unknown: return "Unknown";
     default: return "Object";
     }
 }
@@ -408,20 +394,36 @@ void UpdateViewMatrix() {
     ReleaseSRWLockExclusive(&g_MatrixLock);
 }
 
+DWORD s_lastValidMainCtrl = 0;
+
+int GetScanCapacity(Il2CppObject* entries, int dictCount) {
+    __try {
+        int capacity = *(int*)((char*)entries + 0x18);
+        if (capacity > 0 && capacity <= 2000) return capacity < 500 ? capacity : 500;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    int fallback = dictCount + 50;
+    return fallback < 500 ? fallback : 500;
+}
+
 void UpdateESPObjects() {
     if (!g_PlayerDictField || !g_MainCtrlField || !g_GetPositionInjected) {
         return;
     }
-    
+
     int mainCtrl = 0;
     il2cpp_field_static_get_value(g_MainCtrlField, &mainCtrl);
     if (mainCtrl == 0) {
-        AcquireSRWLockExclusive(&g_ESPLock);
-        g_ESPObjects.clear();
-        ReleaseSRWLockExclusive(&g_ESPLock);
+        DWORD now = GetTickCount();
+        if (s_lastValidMainCtrl != 0 && (now - s_lastValidMainCtrl) > 500) {
+            AcquireSRWLockExclusive(&g_ESPLock);
+            g_ESPObjects.clear();
+            ReleaseSRWLockExclusive(&g_ESPLock);
+            s_lastValidMainCtrl = 0;
+        }
         return;
     }
-    
+    s_lastValidMainCtrl = GetTickCount();
+
     Il2CppObject* playerDict = nullptr;
     il2cpp_field_static_get_value(g_PlayerDictField, &playerDict);
     if (!playerDict) {
@@ -430,78 +432,90 @@ void UpdateESPObjects() {
         ReleaseSRWLockExclusive(&g_ESPLock);
         return;
     }
-    
+
     auto entries = *(Il2CppObject**)((char*)playerDict + 0x18);
     int dictCount = *(int*)((char*)playerDict + 0x20);
-    if (!entries || dictCount <= 0 || dictCount > 500) {
+    if (!entries || dictCount <= 0 || dictCount > 2000) {
         AcquireSRWLockExclusive(&g_ESPLock);
         g_ESPObjects.clear();
         ReleaseSRWLockExclusive(&g_ESPLock);
         return;
     }
-    
+
+    int scanCount = GetScanCapacity(entries, dictCount);
+
     std::vector<ESPObject> newObjects;
     Vector3 playerPos = {0, 0, 0};
-    for (int i = 0; i < dictCount + 50 && i < 500; i++) {
+    for (int i = 0; i < scanCount; i++) {
         char* entryBase = (char*)entries + 0x20 + i * 24;
         int hashCode = *(int*)entryBase;
         if (hashCode < 0) continue;
-        
+
         int key = *(int*)(entryBase + 0x8);
         if (key != mainCtrl) continue;
-        
+
         auto playerObj = *(Il2CppObject**)(entryBase + 0x10);
         if (!playerObj) continue;
-        
+
         auto playerTrans = *(Il2CppObject**)((char*)playerObj + g_Off.gameTrans);
         if (playerTrans) {
             g_GetPositionInjected(playerTrans, &playerPos);
         }
         break;
     }
-    
-    for (int i = 0; i < dictCount + 50 && i < 500; i++) {
+
+    for (int i = 0; i < scanCount; i++) {
         char* entryBase = (char*)entries + 0x20 + i * 24;
         int hashCode = *(int*)entryBase;
         if (hashCode < 0) continue;
-        
+
         auto playerObj = *(Il2CppObject**)(entryBase + 0x10);
         if (!playerObj) continue;
-        
+
         int fightType = *(int*)((char*)playerObj + g_Off.fightType);
         int sid = *(int*)((char*)playerObj + g_Off.sid);
-        
+
+        if (!IsNpcFightTypeCategory(fightType)) continue;
+
         bool isSecretWall = IsSecretWallSid(sid, fightType);
         bool isSecretPortal = IsSecretPortalSid(sid, fightType);
         bool isTreasureBox = IsRewardNpcFightType(fightType);
         bool isEventBox = (fightType == GetNpcEventFightType());
         bool isGenericNpc = g_ShowNPCESP && IsServiceNpcFightType(fightType);
 
-        if (!isSecretWall && !isSecretPortal && !isTreasureBox && !isEventBox && !isGenericNpc) continue;
-
         auto gameTrans = *(Il2CppObject**)((char*)playerObj + g_Off.gameTrans);
         if (!gameTrans) continue;
+
+        ESPType type;
+        if (isSecretWall) type = ESPType::SecretWall;
+        else if (isSecretPortal) type = ESPType::SecretPortal;
+        else if (isTreasureBox) type = ESPType::TreasureBox;
+        else if (isEventBox) type = ESPType::EventBox;
+        else if (isGenericNpc) type = ESPType::NPC;
+        else {
+            type = ESPType::Unknown;
+        }
+
+        if (type == ESPType::Unknown && !g_ShowNPCESP) continue;
 
         Vector3 pos;
         g_GetPositionInjected(gameTrans, &pos);
 
         ESPObject obj;
         obj.worldPos = pos;
-        if (isSecretWall) obj.type = ESPType::SecretWall;
-        else if (isSecretPortal) obj.type = ESPType::SecretPortal;
-        else if (isTreasureBox) obj.type = ESPType::TreasureBox;
-        else if (isEventBox) obj.type = ESPType::EventBox;
-        else obj.type = ESPType::NPC;
-        obj.displayName = BuildESPName(gameTrans, obj.type);
-        
+        obj.type = type;
+        obj.displayName = (type == ESPType::Unknown)
+            ? BuildESPName(gameTrans, type)
+            : BuildESPName(gameTrans, type);
+
         float dx = pos.x - playerPos.x;
         float dy = pos.y - playerPos.y;
         float dz = pos.z - playerPos.z;
         obj.distance = sqrtf(dx*dx + dy*dy + dz*dz);
-        
+
         newObjects.push_back(obj);
     }
-    
+
     AcquireSRWLockExclusive(&g_ESPLock);
     g_ESPObjects = std::move(newObjects);
     ReleaseSRWLockExclusive(&g_ESPLock);

@@ -12,7 +12,6 @@
 #include "render/dx11.h"
 
 namespace {
-constexpr DWORD kStatusIntervalMs = 5000;
 constexpr DWORD kSpeedCheckIntervalMs = 500;
 
 const struct {
@@ -47,16 +46,24 @@ void ToggleSpeedBoost() {
     }
 }
 
+void LogCompactStatus() {
+    ModLog("[GFR Mod] aim=%d ammo=%d god=%d norecoil=%d nospread=%d speed=%d weak=%d fast=%d\n",
+        g_SilentAimEnabled, g_InfiniteAmmo, g_MaxDefense, g_NoRecoil, g_NoSpread,
+        g_SpeedBoost, g_AlwaysWeakHit, g_FastBullet);
+}
+
 void HandleHotkeys() {
+    bool toggled = false;
     for (auto& t : kToggles) {
-        if (Pressed(t.key)) *t.flag = !*t.flag;
+        if (Pressed(t.key)) { *t.flag = !*t.flag; toggled = true; }
     }
     __try {
-        if (Pressed(VK_F3)) ToggleSpeedBoost();
+        if (Pressed(VK_F3)) { ToggleSpeedBoost(); toggled = true; }
         if (Pressed(VK_MBUTTON)) AutoPickup();
         if (Pressed(VK_F9)) DumpAllMetadata();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
+    if (toggled) LogCompactStatus();
 }
 
 void TickFeatures() {
@@ -70,12 +77,11 @@ void TickFeatures() {
             if (GetPlayerSpeed(localPlayer) != g_BoostedSpeed) SetPlayerSpeed(localPlayer, g_BoostedSpeed);
         }
 
-        if (g_MaxDefense && localPlayer) Godmode::Tick(localPlayer);
+        Godmode::Tick();
         Ammo::Tick();
-        Cooldown::Tick();
         Aimbot::Tick();
 
-        if (GetAsyncKeyState(VK_MENU) & 0x8000) {
+        {
             UpdateViewMatrix();
             UpdateESPObjects();
         }
@@ -83,13 +89,6 @@ void TickFeatures() {
     }
 }
 
-void LogStatus() {
-    ModLog("[GFR Mod] features: aim=%d ammo=%d god=%d norecoil=%d nospread=%d\n",
-        g_SilentAimEnabled, g_InfiniteAmmo, g_MaxDefense, g_NoRecoil, g_NoSpread);
-    LogHookStats();
-    Aimbot::LogStatus();
-    Godmode::LogStatus();
-}
 
 void RestoreSpeed() {
     __try {
@@ -133,7 +132,6 @@ void MainThread(HMODULE hModule) {
 
     Aimbot::Init();
     Godmode::Init();
-    Cooldown::Init();
     Ammo::Init();
     NoRecoil::Init();
 
@@ -141,16 +139,9 @@ void MainThread(HMODULE hModule) {
     if (!InstallDX11Hooks()) ModLog("[GFR Mod] DX11 hooks failed, menu and ESP disabled\n");
     ModLog("[GFR Mod] Ready! Press HOME to open menu\n");
 
-    DWORD lastStatus = GetTickCount();
     while (g_Running && !Pressed(VK_END)) {
         HandleHotkeys();
         TickFeatures();
-
-        DWORD now = GetTickCount();
-        if (now - lastStatus > kStatusIntervalMs) {
-            lastStatus = now;
-            LogStatus();
-        }
         Sleep(8);
     }
 
@@ -159,6 +150,7 @@ void MainThread(HMODULE hModule) {
     g_Running = false;
 
     if (g_SpeedBoost) RestoreSpeed();
+    Godmode::Shutdown();
     Sleep(100);
     RemoveHooks();
     Aimbot::ClearTarget();
