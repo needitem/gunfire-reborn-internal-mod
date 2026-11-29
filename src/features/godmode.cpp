@@ -2,97 +2,453 @@
 #include "settings.h"
 #include "../core/log.h"
 #include "../hooks/hooks.h"
+#include <cstdlib>
+#include <cstring>
+#include <initializer_list>
+#include <vector>
+#include <winternl.h>
 
+// The authoritative hero state lives in m1logic4.dll, which embeds CPython 3.6: the hero is a Python
+// object whose attribute dict holds m_ID, m_HP and m_Shield. PlayerProp on the il2cpp side is only a
+// replica, so damage is blocked where the dict stores a smaller value over m_HP / m_Shield.
 namespace {
-Il2CppMethod* s_getHPMax = nullptr;
-Il2CppMethod* s_setHP = nullptr;
-Il2CppMethod* s_getShieldMax = nullptr;
-Il2CppMethod* s_setShield = nullptr;
-Il2CppMethod* s_getArmorMax = nullptr;
-Il2CppMethod* s_setArmor = nullptr;
+// PyDict_GetItem right at its dk_lookup call: rdx = key, r9 = &value_addr.
+constexpr char kLookupSite[] = "FF 50 10 48 85 C0 78 ? 48 8B ? 24 ? 48 8B 00 48 83 C4 ? ? ? ? C3";
+// insertdict replacing an existing value: rax = value slot, rsi = new value.
+constexpr char kStoreSite[] = "48 8B 08 48 89 30 48 8B 05 ? ? ? ? 48 FF C0 48 89 05 ? ? ? ? 48";
+constexpr size_t kSiteLen = 6;
+constexpr size_t kAttrWindow = 0x800;
+constexpr int kUnicodeData = 0x30;
+constexpr int kLongDigit = 0x18;
+constexpr DWORD kInstallRetryMs = 2000;
 
-volatile LONG64 s_maxHP = 0, s_maxShield = 0, s_maxArmor = 0;
-volatile LONG s_revives = 0;
+// Layout is read by the store stub: hp +0x0, shield +0x8, blocked +0x10.
+struct Slots {
+    void** hp;
+    void** shield;
+    volatile LONG blocked;
+};
+Slots s_slots = {};
+void** s_heroDict = nullptr;
+volatile LONG s_heroId = 0;
+int s_heroIdOff = 0xac;
 
-int s_stateComOff = 0x138;
-int s_isDeadOff = 0x99;
+struct SavedArgs {
+    void*** valueAddr;
+    void* key;
+};
+SavedArgs s_saved = {};
 
-GameHook hkPropChange{ "", "NewPlayerObject", "PropChange", 1 };
-GameHook hkDeadView{ "", "NewPlayerObject", "DeadView", 0 };
+enum class State { Pending, Installed, Failed };
+State s_state = State::Pending;
+DWORD s_lastAttempt = 0;
 
-void RestoreVitals(Il2CppObject* prop) {
-    if (!prop) return;
-    int64_t v;
-    if (il2::Get(s_getHPMax, prop, v)) { s_maxHP = v; il2::Set(s_setHP, prop, v); }
-    if (il2::Get(s_getShieldMax, prop, v)) { s_maxShield = v; il2::Set(s_setShield, prop, v); }
-    if (il2::Get(s_getArmorMax, prop, v)) { s_maxArmor = v; il2::Set(s_setArmor, prop, v); }
+GameHook hkStartDis{ "", "Sight_logic", "GetNewStartDis", 3 };
+
+void ForgetHero() {
+    s_slots.hp = nullptr;
+    s_slots.shield = nullptr;
+    s_heroDict = nullptr;
 }
 
-void ClearDead(void* playerObj) {
-    if (!playerObj) return;
-    auto stateCom = *(void**)((char*)playerObj + s_stateComOff);
-    if (!stateCom) return;
-    auto deadPtr = (bool*)((char*)stateCom + s_isDeadOff);
-    if (*deadPtr) {
-        *deadPtr = false;
-        InterlockedIncrement(&s_revives);
+float StartDisDetour(void* self, float a, float b, float c, void* method) {
+    hkStartDis.Hit();
+    LONG id = *(int*)((char*)self + s_heroIdOff);
+    if (id != s_heroId) {
+        ForgetHero();
+        s_heroId = id;
     }
+    return hkStartDis.Orig<float (*)(void*, float, float, float, void*)>()(self, a, b, c, method);
 }
 
-void DeadViewDetour(void* self) {
-    hkDeadView.Hit();
-    if (g_MaxDefense && IsLocalPlayer(self)) {
-        ClearDead(self);
-        RestoreVitals(GetPlayerProp(self));
+// Runs after every successful dict lookup in the logic interpreter, so it must stay cheap.
+void InspectLookup(void*** valueAddr, void* key) {
+    __try {
+        void** slot = *valueAddr;
+        if (!slot || !key) return;
+        const char* name = (const char*)key + kUnicodeData;
+        if (!memcmp(name, "m_ID", 5)) {
+            void* value = *slot;
+            if (value && s_heroId > 0 && *(int*)((char*)value + kLongDigit) == s_heroId) s_heroDict = slot;
+            return;
+        }
+        if (!s_heroDict || slot <= s_heroDict || (char*)slot >= (char*)s_heroDict + kAttrWindow) return;
+        if (!memcmp(name, "m_HP", 5)) s_slots.hp = slot;
+        else if (!memcmp(name, "m_Shield", 9)) s_slots.shield = slot;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+struct Asm {
+    enum Label { Done, Check, Swap, LabelCount };
+    std::vector<uint8_t> code;
+    struct Fixup { size_t at; Label label; };
+    std::vector<Fixup> fixups;
+    size_t labels[LabelCount] = {};
+
+    void Bytes(std::initializer_list<uint8_t> b) { code.insert(code.end(), b); }
+    void Imm64(const void* p) {
+        auto v = (uint64_t)p;
+        for (int i = 0; i < 8; i++) code.push_back((uint8_t)(v >> (i * 8)));
+    }
+    void Jcc(uint8_t opcode, Label label) {
+        code.push_back(opcode);
+        fixups.push_back({ code.size(), label });
+        code.push_back(0);
+    }
+    void Bind(Label label) { labels[label] = code.size(); }
+    void JmpAbs(const void* target) {
+        Bytes({ 0xFF, 0x25, 0, 0, 0, 0 });
+        Imm64(target);
+    }
+    void Finish(uint8_t* out) {
+        for (auto& f : fixups) code[f.at] = (uint8_t)(labels[f.label] - (f.at + 1));
+        memcpy(out, code.data(), code.size());
+    }
+};
+
+// Performs the displaced lookup call, then reports the key and the slot it resolved to.
+void BuildLookupStub(uint8_t* out, const uint8_t* resume) {
+    Asm a;
+    a.Bytes({ 0x49, 0xBB }); a.Imm64(&s_saved);          // mov r11, &s_saved
+    a.Bytes({ 0x4D, 0x89, 0x0B });                       // mov [r11], r9
+    a.Bytes({ 0x49, 0x89, 0x53, 0x08 });                 // mov [r11+8], rdx
+    a.Bytes({ 0xFF, 0x50, 0x10 });                       // call [rax+0x10]
+    a.Bytes({ 0x48, 0x85, 0xC0 });                       // test rax, rax
+    a.Jcc(0x78, Asm::Done);                              // js done
+    a.Bytes({ 0x50 });                                   // push rax
+    a.Bytes({ 0x48, 0x83, 0xEC, 0x28 });                 // sub rsp, 0x28
+    a.Bytes({ 0x49, 0xBB }); a.Imm64(&s_saved);          // mov r11, &s_saved
+    a.Bytes({ 0x49, 0x8B, 0x0B });                       // mov rcx, [r11]
+    a.Bytes({ 0x49, 0x8B, 0x53, 0x08 });                 // mov rdx, [r11+8]
+    a.Bytes({ 0x48, 0xB8 }); a.Imm64((void*)&InspectLookup);    // mov rax, InspectLookup
+    a.Bytes({ 0xFF, 0xD0 });                             // call rax
+    a.Bytes({ 0x48, 0x83, 0xC4, 0x28 });                 // add rsp, 0x28
+    a.Bytes({ 0x58 });                                   // pop rax
+    a.Bind(Asm::Done);
+    a.Bytes({ 0x48, 0x85, 0xC0 });                       // test rax, rax
+    a.JmpAbs(resume);
+    a.Finish(out);
+}
+
+// Keeps the old value when a smaller int is stored into the hero's HP or shield slot. Swapping the
+// two objects instead of skipping the store keeps the interpreter's reference counts balanced.
+void BuildStoreStub(uint8_t* out, const uint8_t* resume) {
+    Asm a;
+    a.Bytes({ 0x53, 0x52 });                             // push rbx; push rdx
+    a.Bytes({ 0x48, 0x89, 0xC3 });                       // mov rbx, rax
+    a.Bytes({ 0x48, 0x8B, 0x0B });                       // mov rcx, [rbx]
+    a.Bytes({ 0x48, 0x85, 0xC9 });                       // test rcx, rcx
+    a.Jcc(0x74, Asm::Done);
+    a.Bytes({ 0x48, 0x85, 0xF6 });                       // test rsi, rsi
+    a.Jcc(0x74, Asm::Done);
+    a.Bytes({ 0x48, 0xBA }); a.Imm64(&g_MaxDefense);     // mov rdx, &g_MaxDefense
+    a.Bytes({ 0x80, 0x3A, 0x00 });                       // cmp byte [rdx], 0
+    a.Jcc(0x74, Asm::Done);
+    a.Bytes({ 0x48, 0xB8 }); a.Imm64(&s_slots);          // mov rax, &s_slots
+    a.Bytes({ 0x48, 0x3B, 0x18 });                       // cmp rbx, [rax]
+    a.Jcc(0x74, Asm::Check);
+    a.Bytes({ 0x48, 0x3B, 0x58, 0x08 });                 // cmp rbx, [rax+8]
+    a.Jcc(0x75, Asm::Done);
+    a.Bind(Asm::Check);
+    a.Bytes({ 0x48, 0x8B, 0x41, 0x08 });                 // mov rax, [rcx+8]      old type
+    a.Bytes({ 0x48, 0x3B, 0x46, 0x08 });                 // cmp rax, [rsi+8]      new type
+    a.Jcc(0x75, Asm::Done);
+    a.Bytes({ 0x48, 0x83, 0x79, 0x10, 0x01 });           // cmp qword [rcx+0x10], 1   old is a one-digit int
+    a.Jcc(0x75, Asm::Done);
+    a.Bytes({ 0x48, 0x8B, 0x46, 0x10 });                 // mov rax, [rsi+0x10]   new digit count
+    a.Bytes({ 0x48, 0x85, 0xC0 });                       // test rax, rax
+    a.Jcc(0x74, Asm::Swap);                              // zero
+    a.Jcc(0x78, Asm::Swap);                              // negative
+    a.Bytes({ 0x48, 0x83, 0xF8, 0x01 });                 // cmp rax, 1
+    a.Jcc(0x75, Asm::Done);
+    a.Bytes({ 0x8B, 0x51, 0x18 });                       // mov edx, [rcx+0x18]
+    a.Bytes({ 0x39, 0x56, 0x18 });                       // cmp [rsi+0x18], edx
+    a.Jcc(0x73, Asm::Done);                              // jae
+    a.Bind(Asm::Swap);
+    a.Bytes({ 0x48, 0x89, 0xF2 });                       // mov rdx, rsi
+    a.Bytes({ 0x48, 0x89, 0xCE });                       // mov rsi, rcx
+    a.Bytes({ 0x48, 0x89, 0xD1 });                       // mov rcx, rdx
+    a.Bytes({ 0x48, 0xB8 }); a.Imm64(&s_slots);          // mov rax, &s_slots
+    a.Bytes({ 0xFF, 0x40, 0x10 });                       // inc dword [rax+0x10]
+    a.Bind(Asm::Done);
+    a.Bytes({ 0x48, 0x89, 0x33 });                       // mov [rbx], rsi
+    a.Bytes({ 0x5A, 0x5B });                             // pop rdx; pop rbx
+    a.JmpAbs(resume);
+    a.Finish(out);
+}
+
+uint8_t* FindUnique(HMODULE module, const char* pattern, const char* what) {
+    std::vector<int> pat;
+    for (const char* p = pattern; *p;) {
+        if (*p == ' ') { p++; continue; }
+        if (*p == '?') { pat.push_back(-1); p++; continue; }
+        pat.push_back((int)strtoul(p, nullptr, 16));
+        p += 2;
+    }
+
+    auto base = (uint8_t*)module;
+    auto nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    auto section = IMAGE_FIRST_SECTION(nt);
+    uint8_t* found = nullptr;
+    int matches = 0;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, section++) {
+        if (memcmp(section->Name, ".text", 6) != 0) continue;
+        uint8_t* start = base + section->VirtualAddress;
+        size_t size = section->Misc.VirtualSize;
+        if (size < pat.size()) continue;
+        for (size_t at = 0; at + pat.size() <= size; at++) {
+            size_t k = 0;
+            while (k < pat.size() && (pat[k] < 0 || start[at + k] == pat[k])) k++;
+            if (k < pat.size()) continue;
+            matches++;
+            found = start + at;
+        }
+    }
+    if (matches != 1) {
+        ModLog("[GFR Mod] godmode: %s pattern matched %d times in m1logic4.dll, expected 1\n", what, matches);
+        return nullptr;
+    }
+    return found;
+}
+
+// --- Direct syscall bypass for hooked NtProtectVirtualMemory ---
+typedef NTSTATUS (NTAPI *NtProtectVirtualMemory_t)(
+    HANDLE ProcessHandle, PVOID* BaseAddress, PSIZE_T RegionSize,
+    ULONG NewProtect, PULONG OldProtect);
+
+NtProtectVirtualMemory_t s_syscallProtect = nullptr;
+
+void InitSyscallStub() {
+    HANDLE hFile = CreateFileA("C:\\Windows\\System32\\ntdll.dll",
+        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        ModLog("[GFR Mod] godmode: cannot open ntdll.dll from disk (error %lu)\n", GetLastError());
         return;
     }
-    hkDeadView.Orig<void (*)(void*)>()(self);
+
+    HANDLE hMap = CreateFileMappingA(hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (!hMap) {
+        ModLog("[GFR Mod] godmode: cannot map ntdll.dll (error %lu)\n", GetLastError());
+        CloseHandle(hFile);
+        return;
+    }
+
+    auto mapped = (uint8_t*)MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 0);
+    if (!mapped) {
+        ModLog("[GFR Mod] godmode: MapViewOfFile failed (error %lu)\n", GetLastError());
+        CloseHandle(hMap);
+        CloseHandle(hFile);
+        return;
+    }
+
+    // Parse PE to find NtProtectVirtualMemory export
+    auto dos = (IMAGE_DOS_HEADER*)mapped;
+    auto nt = (IMAGE_NT_HEADERS*)(mapped + dos->e_lfanew);
+    auto& exportDir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    auto exports = (IMAGE_EXPORT_DIRECTORY*)(mapped + exportDir.VirtualAddress);
+    auto names = (DWORD*)(mapped + exports->AddressOfNames);
+    auto ordinals = (WORD*)(mapped + exports->AddressOfNameOrdinals);
+    auto functions = (DWORD*)(mapped + exports->AddressOfFunctions);
+
+    DWORD funcRVA = 0;
+    for (DWORD i = 0; i < exports->NumberOfNames; i++) {
+        const char* name = (const char*)(mapped + names[i]);
+        if (strcmp(name, "NtProtectVirtualMemory") == 0) {
+            funcRVA = functions[ordinals[i]];
+            break;
+        }
+    }
+
+    if (!funcRVA) {
+        ModLog("[GFR Mod] godmode: NtProtectVirtualMemory not found in ntdll exports\n");
+        UnmapViewOfFile(mapped);
+        CloseHandle(hMap);
+        CloseHandle(hFile);
+        return;
+    }
+
+    // Read the SSN from the clean on-disk copy
+    uint8_t* func = mapped + funcRVA;
+    if (func[0] != 0x4C || func[1] != 0x8B || func[2] != 0xD1 || func[3] != 0xB8) {
+        ModLog("[GFR Mod] godmode: unexpected ntdll stub prefix at RVA 0x%lx: %02x %02x %02x %02x\n",
+            funcRVA, func[0], func[1], func[2], func[3]);
+        UnmapViewOfFile(mapped);
+        CloseHandle(hMap);
+        CloseHandle(hFile);
+        return;
+    }
+
+    DWORD ssn = *(DWORD*)(func + 4);
+
+    UnmapViewOfFile(mapped);
+    CloseHandle(hMap);
+    CloseHandle(hFile);
+
+    // Build syscall stub in executable memory
+    auto stub = (uint8_t*)VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!stub) {
+        ModLog("[GFR Mod] godmode: VirtualAlloc for syscall stub failed (error %lu)\n", GetLastError());
+        return;
+    }
+
+    uint8_t shellcode[] = {
+        0x4C, 0x8B, 0xD1,                          // mov r10, rcx
+        0xB8, 0x00, 0x00, 0x00, 0x00,              // mov eax, <SSN>
+        0x0F, 0x05,                                 // syscall
+        0xC3                                        // ret
+    };
+    memcpy(shellcode + 4, &ssn, sizeof(ssn));
+    memcpy(stub, shellcode, sizeof(shellcode));
+
+    s_syscallProtect = (NtProtectVirtualMemory_t)stub;
+    ModLog("[GFR Mod] godmode: direct syscall stub ready, SSN=0x%lx stub=%p\n", ssn, (void*)stub);
 }
 
-void PropChangeDetour(void* self, void* args) {
-    hkPropChange.Hit();
-    hkPropChange.Orig<void (*)(void*, void*)>()(self, args);
-    if (g_MaxDefense && IsLocalPlayer(self)) {
-        __try {
-            ClearDead(self);
-            RestoreVitals(GetPlayerProp(self));
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+bool SyscallProtect(void* addr, size_t len, DWORD newProt, DWORD* oldProt) {
+    if (!s_syscallProtect) return false;
+    PVOID base = addr;
+    SIZE_T size = len;
+    NTSTATUS status = s_syscallProtect(GetCurrentProcess(), &base, &size, newProt, (PULONG)oldProt);
+    return status >= 0;
+}
+
+constexpr size_t kStubSize = 0x100;
+constexpr uintptr_t kNearRange = 0x70000000;
+
+struct Patch {
+    uint8_t* site;
+    uint8_t original[kSiteLen];
+};
+Patch s_patches[2] = {};
+int s_patchCount = 0;
+
+// The patch is a rel32 jump, so the stubs have to sit within 2 GB of the logic module.
+uint8_t* AllocNear(uint8_t* origin) {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    uintptr_t step = si.dwAllocationGranularity;
+    uintptr_t start = (uintptr_t)origin & ~(step - 1);
+    for (uintptr_t delta = step; delta < kNearRange; delta += step) {
+        for (uintptr_t addr : { start + delta, start - delta }) {
+            MEMORY_BASIC_INFORMATION mbi;
+            if (!VirtualQuery((void*)addr, &mbi, sizeof(mbi)) || mbi.State != MEM_FREE) continue;
+            if (auto mem = VirtualAlloc((void*)addr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))
+                return (uint8_t*)mem;
+        }
     }
+    return nullptr;
+}
+
+// The module is protected and can refuse protection changes. Never drop execute: the logic thread runs this page.
+bool WriteCode(uint8_t* at, const uint8_t* bytes, size_t len, const char* what) {
+    // Try direct syscall first (bypasses hooked NtProtectVirtualMemory)
+    if (s_syscallProtect) {
+        DWORD old = 0;
+        if (SyscallProtect(at, len, PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(at, bytes, len);
+            SyscallProtect(at, len, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), at, len);
+            ModLog("[GFR Mod] godmode: wrote %s via direct syscall\n", what);
+            return true;
+        }
+        ModLog("[GFR Mod] godmode: syscall protect failed for %s, trying fallbacks\n", what);
+    }
+    // Fallback: regular VirtualProtect (works for unprotected modules)
+    for (DWORD protect : { PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY }) {
+        DWORD old = 0;
+        if (!VirtualProtect(at, len, protect, &old)) continue;
+        memcpy(at, bytes, len);
+        VirtualProtect(at, len, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), at, len);
+        return true;
+    }
+    DWORD protectError = GetLastError();
+    SIZE_T written = 0;
+    if (WriteProcessMemory(GetCurrentProcess(), at, bytes, len, &written) && written == len) {
+        FlushInstructionCache(GetCurrentProcess(), at, len);
+        return true;
+    }
+    ModLog("[GFR Mod] godmode: cannot write %s site %p (VirtualProtect error %lu, WriteProcessMemory error %lu)\n",
+        what, (void*)at, protectError, GetLastError());
+    return false;
+}
+
+bool PatchSite(uint8_t* site, uint8_t* stub, const char* what) {
+    uint8_t jump[kSiteLen] = { 0xE9, 0, 0, 0, 0, 0x90 };
+    int32_t rel = (int32_t)(stub - (site + 5));
+    memcpy(jump + 1, &rel, sizeof(rel));
+
+    Patch& patch = s_patches[s_patchCount];
+    patch.site = site;
+    memcpy(patch.original, site, kSiteLen);
+    if (!WriteCode(site, jump, kSiteLen, what)) return false;
+    s_patchCount++;
+    return true;
+}
+
+void RestorePatches() {
+    while (s_patchCount > 0) {
+        Patch& patch = s_patches[--s_patchCount];
+        WriteCode(patch.site, patch.original, kSiteLen, "restore");
+    }
+}
+
+void InstallLogicHooks() {
+    HMODULE logic = GetModuleHandleA("m1logic4.dll");
+    if (!logic) return;
+
+    if (!s_syscallProtect) InitSyscallStub();
+
+    s_state = State::Failed;
+    uint8_t* lookup = nullptr;
+    uint8_t* store = nullptr;
+    __try {
+        lookup = FindUnique(logic, kLookupSite, "lookup");
+        store = FindUnique(logic, kStoreSite, "store");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ModLog("[GFR Mod] godmode: scanning m1logic4.dll faulted\n");
+        return;
+    }
+    if (!lookup || !store) return;
+
+    uint8_t* stubs = AllocNear(lookup);
+    if (!stubs) {
+        ModLog("[GFR Mod] godmode: no free memory near m1logic4.dll for the stubs\n");
+        return;
+    }
+    BuildLookupStub(stubs, lookup + kSiteLen);
+    BuildStoreStub(stubs + kStubSize, store + kSiteLen);
+
+    if (!PatchSite(lookup, stubs, "lookup") || !PatchSite(store, stubs + kStubSize, "store")) {
+        RestorePatches();
+        return;
+    }
+    s_state = State::Installed;
+    ModLog("[GFR Mod] godmode: logic hooks installed, lookup=m1logic4+0x%llx store=m1logic4+0x%llx stubs=%p\n",
+        (unsigned long long)(lookup - (uint8_t*)logic), (unsigned long long)(store - (uint8_t*)logic), (void*)stubs);
 }
 }
 
 void Godmode::Init() {
-    auto playerProp = il2::Class(g_ImgCSharp, "", "PlayerProp");
-    s_getHPMax = il2::Method(playerProp, "get_HPMax", 0);
-    s_setHP = il2::Method(playerProp, "set_HP", 1);
-    s_getShieldMax = il2::Method(playerProp, "get_ShieldMax", 0);
-    s_setShield = il2::Method(playerProp, "set_Shield", 1);
-    s_getArmorMax = il2::Method(playerProp, "get_ArmorMax", 0);
-    s_setArmor = il2::Method(playerProp, "set_Armor", 1);
-
-    auto npo = il2::Class(g_ImgCSharp, "", "NewPlayerObject");
-    s_stateComOff = il2::FieldOffset(npo, "StateCom", s_stateComOff);
-
-    auto ocState = il2::Class(g_ImgCSharp, "", "OCState");
-    s_isDeadOff = il2::FieldOffset(ocState, "isDead", s_isDeadOff);
-
-    if (s_stateComOff != 0x138)
-        ModLog("[GFR Mod] offset NewPlayerObject.StateCom moved 0x138 -> 0x%x\n", s_stateComOff);
-    if (s_isDeadOff != 0x99)
-        ModLog("[GFR Mod] offset OCState.isDead moved 0x99 -> 0x%x\n", s_isDeadOff);
-
-    AddHook(hkPropChange, &PropChangeDetour);
-    AddHook(hkDeadView, &DeadViewDetour);
+    auto sight = il2::Class(g_ImgCSharp, "", "Sight_logic");
+    s_heroIdOff = il2::FieldOffset(sight, "HeroID", s_heroIdOff);
+    AddHook(hkStartDis, &StartDisDetour);
 }
 
-void Godmode::Tick(Il2CppObject* localPlayer) {
-    __try {
-        ClearDead(localPlayer);
-        RestoreVitals(GetPlayerProp(localPlayer));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+void Godmode::Tick() {
+    if (s_state != State::Pending || !g_HooksInstalled.load(std::memory_order_acquire)) return;
+    DWORD now = GetTickCount();
+    if (now - s_lastAttempt < kInstallRetryMs) return;
+    s_lastAttempt = now;
+    InstallLogicHooks();
+}
+
+void Godmode::Shutdown() {
+    RestorePatches();
 }
 
 void Godmode::LogStatus() {
-    ModLog("[GFR Mod] godmode: max hp/shield/armor=%lld/%lld/%lld revives=%ld deadView=%ld\n",
-        s_maxHP, s_maxShield, s_maxArmor, s_revives, hkDeadView.calls);
+    const char* state = s_state == State::Installed ? "installed" : s_state == State::Failed ? "FAILED" : "pending";
+    ModLog("[GFR Mod] godmode: logic hooks %s heroId=%ld heroDict=%p hpSlot=%p shieldSlot=%p blocked=%ld\n",
+        state, s_heroId, (void*)s_heroDict, (void*)s_slots.hp, (void*)s_slots.shield, s_slots.blocked);
 }
