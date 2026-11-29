@@ -18,6 +18,7 @@ typedef Il2CppClass* (*class_from_type_t)(void* type);
 // s2crelic and Relic.RelicManager are static classes: no self argument, fields in static storage.
 GameHook hkSightData{ "", "Sight_logic", "get_SightData", 0 };
 GameHook hkSetUpgrade{ "", "s2crelic", "GS2CSetUpgradeRelic", 1 };
+GameHook hkAddRelic{ "", "s2crelic", "GS2CAddRelic", 1 };
 GameHook hkEnableUpgrade{ "", "s2crelic", "GS2CEnableUpgradeRelic", 1 };
 
 Il2CppMethod* s_send = nullptr;
@@ -235,6 +236,73 @@ void Step() {
     }
 }
 
+// il2cpp strings are UTF-16: length at +0x10, characters at +0x14.
+void StringToUtf8(void* str, char* out, int room) {
+    out[0] = 0;
+    if (!str) return;
+    int len = *(int*)((char*)str + 0x10);
+    if (len <= 0 || len > 2000) return;
+    int written = WideCharToMultiByte(CP_UTF8, 0, (const wchar_t*)((char*)str + 0x14), len, out, room - 1, nullptr, nullptr);
+    out[written > 0 ? written : 0] = 0;
+}
+
+int ListItems(void* list, void**& items) {
+    if (!list) return 0;
+    ResolveList(list);
+    char* array = *(char**)((char*)list + s_list.listItems);
+    int size = *(int*)((char*)list + s_list.listSize);
+    if (!array || size <= 0 || size > 20000) return 0;
+    items = (void**)(array + 0x20);
+    return size;
+}
+
+// The game ships a GM console. This reports whether its command table is present in this build.
+void DumpGMCommandsUnsafe() {
+    auto manager = il2::Class(g_ImgCSharp, "GM", "GMManager");
+    auto getInstance = il2::Method(manager, "GetInstance", 0);
+    void* instance = getInstance ? il2::Invoke(getInstance, nullptr) : nullptr;
+    ModLog("[GFR Mod] gmdump: GMManager class=%p instance=%p\n", manager, instance);
+    if (!instance) return;
+
+    int listOff = il2::FieldOffset(manager, "gmCommandList", 0x68);
+    int tableOff = il2::FieldOffset(manager, "m_GMDataTable", 0xe8);
+    void* table = *(void**)((char*)instance + tableOff);
+    char* first = nullptr;
+    int tableCount = table ? DictEntries(table, first) : 0;
+    void** items = nullptr;
+    int count = ListItems(*(void**)((char*)instance + listOff), items);
+    ModLog("[GFR Mod] gmdump: gmCommandList=%d m_GMDataTable=%d\n", count, tableCount);
+
+    char name[256], cmd[512], desc[512];
+    for (int i = 0; i < count; i++) {
+        void* entry = items[i];
+        if (!entry) continue;
+        StringToUtf8(*(void**)((char*)entry + 0x10), name, sizeof(name));
+        StringToUtf8(*(void**)((char*)entry + 0x20), cmd, sizeof(cmd));
+        StringToUtf8(*(void**)((char*)entry + 0x28), desc, sizeof(desc));
+        ModLog("[GFR Mod] gmdump: [%d] name=%s | cmd=%s | desc=%s\n", i, name, cmd, desc);
+    }
+    for (int i = 0; i < tableCount; i++) {
+        char* entry = first + i * 24;
+        void* gmCmd = *(void**)(entry + 0x10);
+        if (*(int*)entry < 0 || !gmCmd) continue;
+        StringToUtf8(*(void**)((char*)gmCmd + 0x18), desc, sizeof(desc));
+        void** orders = nullptr;
+        int orderCount = ListItems(*(void**)((char*)gmCmd + 0x28), orders);
+        cmd[0] = 0;
+        if (orderCount > 0) StringToUtf8(orders[0], cmd, sizeof(cmd));
+        ModLog("[GFR Mod] gmdump: table id=%d comment=%s | orders=%d first=%s\n", *(int*)((char*)gmCmd + 0x10), desc, orderCount, cmd);
+    }
+}
+
+void DumpGMCommands() {
+    __try {
+        DumpGMCommandsUnsafe();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ModLog("[GFR Mod] gmdump: fault 0x%lx\n", GetExceptionCode());
+    }
+}
+
 // Main thread only: the request goes straight into the game logic.
 void Pump() {
     static int lastState = -1;
@@ -242,6 +310,11 @@ void Pump() {
     if (state != lastState) {
         lastState = state;
         ModLog("[GFR Mod] relic: pump running, checkbox=%d ready=%d\n", state, s_ready ? 1 : 0);
+        static bool dumped = false;
+        if (state && !dumped) {
+            dumped = true;
+            DumpGMCommands();
+        }
     }
     if (!g_UpgradeRelics) {
         s_wasEnabled = false;
@@ -300,6 +373,18 @@ void SetUpgradeDetour(void* msg, void* method) {
     hkSetUpgrade.Orig<void (*)(void*, void*)>()(msg, method);
 }
 
+// { int iWarrior; int iRelicSID; int iLevel; int iPos; int iValidRemove; int iRollNum; int iValidRecycle;
+// int iForceDisable; int iNotifyType; int iPlaySource }
+void AddRelicDetour(int* msg, void* method) {
+    hkAddRelic.Hit();
+    __try {
+        ModLog("[GFR Mod] relic: GS2CAddRelic warrior=%d sid=%d level=%d pos=%d remove=%d roll=%d recycle=%d disable=%d notify=%d source=%d\n",
+            msg[0], msg[1], msg[2], msg[3], msg[4], msg[5], msg[6], msg[7], msg[8], msg[9]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    hkAddRelic.Orig<void (*)(int*, void*)>()(msg, method);
+}
+
 // { int iType; int iIsOpen; List<int>* lstBanRelic }
 void EnableUpgradeDetour(void* msg, void* method) {
     hkEnableUpgrade.Hit();
@@ -339,5 +424,6 @@ void RelicUpgrade::Init() {
 
     AddHook(hkSetUpgrade, &SetUpgradeDetour);
     AddHook(hkEnableUpgrade, &EnableUpgradeDetour);
+    AddHook(hkAddRelic, &AddRelicDetour);
     if (s_ready) AddHook(hkSightData, &SightDataDetour);
 }

@@ -78,7 +78,7 @@ int s_grenadeKeyCount = 0;
 void* s_longType = nullptr;
 void* s_strType = nullptr;
 volatile LONG s_discoveryLogs = 0;
-constexpr int kMaxDiscoveryLogs = 400;
+constexpr int kMaxDiscoveryLogs = 800;
 constexpr int kTypeName = 0x18;
 void* s_probedKeys[kKeyCache] = {};
 void* s_cdKeys[kKeyCache] = {};
@@ -344,7 +344,7 @@ void RapidFireLookup(void** slot, const char* name) {
 }
 
 bool IsCooldownName(const char* name) {
-    for (const char* part : { "CD", "Cold", "Interval", "Perform", "Shoot", "Fire", "Relic", "Upgrade" })
+    for (const char* part : { "Relic", "Upgrade", "Grade", "Enhance", "Intensify", "Level", "Quality" })
         if (strstr(name, part)) return true;
     return false;
 }
@@ -361,7 +361,7 @@ void ProbeCooldown(void** slot, void* key) {
         if (!CopyName(key, probe) || !IsCooldownName(probe)) return;
         s_cdKeys[hash] = key;
     }
-    if (s_discoveryLogs >= kMaxDiscoveryLogs) return;
+    if (!g_UpgradeRelics || s_discoveryLogs >= kMaxDiscoveryLogs) return;
 
     void* value = *slot;
     if (!value) return;
@@ -385,13 +385,13 @@ void ProbeCooldown(void** slot, void* key) {
 
     InterlockedIncrement(&s_discoveryLogs);
     if (isFloat || isInt) {
-        ModLog("[GFR Mod] cdprobe: %s (%s) = %.4f\n", name, typeName, number);
+        ModLog("[GFR Mod] relicprobe: %s (%s) = %.4f\n", name, typeName, number);
     } else if (isDict) {
         char items[400];
         DescribeDict(value, items, sizeof(items));
-        ModLog("[GFR Mod] cdprobe: %s (dict) size=%.0f {%s}\n", name, number, items);
+        ModLog("[GFR Mod] relicprobe: %s (dict) size=%.0f {%s}\n", name, number, items);
     } else {
-        ModLog("[GFR Mod] cdprobe: %s (%.24s)\n", name, typeName);
+        ModLog("[GFR Mod] relicprobe: %s (%.24s)\n", name, typeName);
     }
 }
 
