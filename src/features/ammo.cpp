@@ -1,6 +1,7 @@
 #include "features.h"
 #include "settings.h"
 #include "../core/log.h"
+#include "../hooks/hooks.h"
 
 namespace {
 Il2CppMethod* s_SetNoCostBullet = nullptr;
@@ -9,11 +10,23 @@ bool s_ammoApplied = false;
 // HeroEquipWeapon is a static class: its fields live in static storage and its methods take no self.
 void* s_grenadeAmountField = nullptr;
 void* s_grenadeMaxField = nullptr;
+
+// The game clears noCostBullet on every player prop update, so a flag set from the mod loop loses the
+// race now and then. Answering the query itself has no such window.
+GameHook hkGetNoCost{ "", "GMStateManager", "GetNoCostBullet", 0 };
+
+bool GetNoCostDetour(void* method) {
+    hkGetNoCost.Hit();
+    if (g_InfiniteAmmo) return true;
+    return hkGetNoCost.Orig<bool (*)(void*)>()(method);
+}
 }
 
 void Ammo::Init() {
     auto gm = il2::Class(g_ImgCSharp, "", "GMStateManager");
     s_SetNoCostBullet = il2::Method(gm, "SetNoCostBullet", 1);
+
+    AddHook(hkGetNoCost, &GetNoCostDetour);
 
     if (auto equip = il2::Class(g_ImgCSharp, "", "HeroEquipWeapon")) {
         s_grenadeAmountField = il2cpp_class_get_field_from_name(equip, "m_GrenadeAmount");

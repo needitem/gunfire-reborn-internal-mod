@@ -25,6 +25,11 @@ void* g_PresentAddr = nullptr;
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 LRESULT CALLBACK HookedWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) {
+        if ((ULONG_PTR)GetMessageExtraInfo() != kAutoFireTag) g_PhysicalFire.store(msg != WM_LBUTTONUP);
+    } else if (msg == WM_KILLFOCUS) {
+        g_PhysicalFire.store(false);
+    }
     if (g_ImGuiInitialized) {
         ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam);
     }
@@ -55,6 +60,14 @@ void InitImGui(IDXGISwapChain* swapChain) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+
+    // Object names come from the game in its own language; the built-in font is Latin only.
+    char fontPath[MAX_PATH];
+    if (GetWindowsDirectoryA(fontPath, MAX_PATH - 24)) {
+        strcat_s(fontPath, "\\Fonts\\malgun.ttf");
+        if (GetFileAttributesA(fontPath) != INVALID_FILE_ATTRIBUTES)
+            io.Fonts->AddFontFromFileTTF(fontPath, 16.0f, nullptr, io.Fonts->GetGlyphRangesKorean());
+    }
     
     ImGui_ImplWin32_Init(g_GameWindow);
     ImGui_ImplDX11_Init(g_pDevice, g_pContext);

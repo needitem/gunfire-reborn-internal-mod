@@ -80,6 +80,8 @@ void TickFeatures() {
         Godmode::Tick();
         Ammo::Tick();
         Aimbot::Tick();
+        AutoFire::Tick();
+        InfiniteJump::Tick();
 
         {
             UpdateViewMatrix();
@@ -134,6 +136,8 @@ void MainThread(HMODULE hModule) {
     Godmode::Init();
     Ammo::Init();
     NoRecoil::Init();
+    InfiniteJump::Init();
+    RelicUpgrade::Init();
 
     InstallHooks();
     if (!InstallDX11Hooks()) ModLog("[GFR Mod] DX11 hooks failed, menu and ESP disabled\n");
@@ -150,6 +154,7 @@ void MainThread(HMODULE hModule) {
     g_Running = false;
 
     if (g_SpeedBoost) RestoreSpeed();
+    AutoFire::Shutdown();
     Godmode::Shutdown();
     Sleep(100);
     RemoveHooks();

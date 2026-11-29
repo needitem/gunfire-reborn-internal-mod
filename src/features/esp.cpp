@@ -214,13 +214,13 @@ int GetNpcEventFightType() {
 
 const char* GetTypeFallbackName(ESPType type) {
     switch (type) {
-    case ESPType::SecretWall: return "Secret Room Wall";
-    case ESPType::SecretPortal: return "Secret Room Portal";
-    case ESPType::TreasureBox: return "Treasure Box";
-    case ESPType::EventBox: return "Event Box";
-    case ESPType::NPC: return "NPC";
-    case ESPType::Unknown: return "Unknown";
-    default: return "Object";
+    case ESPType::SecretWall: return "\xEB\xB9\x84\xEB\xB0\x80\xEB\xB0\xA9";
+    case ESPType::SecretPortal: return "\xEB\xB9\x84\xEB\xB0\x80\xEB\xB0\xA9\x20\xED\x8F\xAC\xED\x83\x88";
+    case ESPType::TreasureBox: return "\xEB\xB3\xB4\xEB\xAC\xBC\xEC\x83\x81\xEC\x9E\x90";
+    case ESPType::EventBox: return "\xEC\x9D\xB4\xEB\xB2\xA4\xED\x8A\xB8";
+    case ESPType::NPC: return "\x4E\x50\x43";
+    case ESPType::Unknown: return "\xEC\x98\xA4\xEB\xB8\x8C\xEC\xA0\x9D\xED\x8A\xB8";
+    default: return "\xEC\x98\xA4\xEB\xB8\x8C\xEC\xA0\x9D\xED\x8A\xB8";
     }
 }
 
@@ -296,28 +296,130 @@ bool TryIl2CppStringToAnsi(Il2CppObject* strObj, char* outBuf, size_t outBufSize
     }
 }
 
-// answered is false when the game could not be asked, so the caller retries instead of caching.
-std::string BuildESPName(Il2CppObject* obj, ESPType type, bool& answered) {
-    answered = false;
-    ResolveObjectGetNameMethod();
-    if (!g_ObjectGetNameMethod || !il2cpp_runtime_invoke) {
-        return GetTypeFallbackName(type);
-    }
+struct NameOffsets {
+    bool resolved = false;
+    int npcCom = 0xd0;
+    int modelData = 0x40;
+    int name = 0x10;
+} s_nameOff;
 
-    void* exception = nullptr;
-    Il2CppObject* nameObj = il2cpp_runtime_invoke(g_ObjectGetNameMethod, obj, nullptr, &exception);
-    if (exception || !nameObj) {
-        return GetTypeFallbackName(type);
+// The model table holds the developers' Chinese name; it is also the key of the language table.
+Il2CppObject* ReadTableName(Il2CppObject* playerObj) {
+    if (!s_nameOff.resolved) {
+        s_nameOff.resolved = true;
+        s_nameOff.npcCom = il2::FieldOffset(il2::Class(g_ImgCSharp, "", "NewPlayerObject"), "NPCOPCom", s_nameOff.npcCom);
+        s_nameOff.modelData = il2::FieldOffset(il2::Class(g_ImgCSharp, "OCNpc", "OCNpcBase"), "MonsterModelData", s_nameOff.modelData);
+        s_nameOff.name = il2::FieldOffset(il2::Class(g_ImgCSharp, "DataHelper", "modeldataclass"), "Name", s_nameOff.name);
     }
-    answered = true;
+    __try {
+        auto npcCom = *(char**)((char*)playerObj + s_nameOff.npcCom);
+        if (!npcCom) return nullptr;
+        auto modelData = *(char**)(npcCom + s_nameOff.modelData);
+        if (!modelData) return nullptr;
+        return *(Il2CppObject**)(modelData + s_nameOff.name);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
 
-    char nameBuf[128];
-    if (TryIl2CppStringToAnsi(nameObj, nameBuf, sizeof(nameBuf))) {
-        if (nameBuf[0] != '\0' && !IsNumericLikeName(nameBuf)) {
-            return std::string(nameBuf);
+// The model table marks secret-room objects with the word for "hidden".
+bool HasHiddenName(Il2CppObject* playerObj) {
+    Il2CppObject* str = ReadTableName(playerObj);
+    __try {
+        if (!str) return false;
+        int len = *(int*)((char*)str + 0x10);
+        if (len < 2 || len > 64) return false;
+        const wchar_t* chars = (const wchar_t*)((char*)str + 0x14);
+        for (int i = 0; i + 1 < len; i++) {
+            if (chars[i] == 0x9690 && chars[i + 1] == 0x85CF) return true;
         }
-    }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return false;
+}
 
+bool StringToUtf8(Il2CppObject* str, char* utf8, int size) {
+    __try {
+        if (!str) return false;
+        int len = *(int*)((char*)str + 0x10);
+        if (len <= 0 || len > 64) return false;
+        int written = WideCharToMultiByte(CP_UTF8, 0, (wchar_t*)((char*)str + 0x14), len, utf8, size - 1, nullptr, nullptr);
+        if (written <= 0) return false;
+        utf8[written] = 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+struct Translator {
+    bool resolved = false;
+    Il2CppMethod* instance = nullptr;
+    Il2CppMethod* fromChinese = nullptr;
+} s_translator;
+
+// The game keeps its texts keyed by the Chinese original; this is the lookup its own UI uses.
+Il2CppObject* Translate(Il2CppObject* text) {
+    if (!s_translator.resolved) {
+        s_translator.resolved = true;
+        auto data = il2::Class(g_ImgCSharp, "DataHelper", "MultilanguageData");
+        s_translator.instance = il2::Method(data, "get_Instance", 0);
+        s_translator.fromChinese = il2::Method(data, "GetCurTextForChinese", 1);
+        ModLog("[GFR Mod] esp: translator instance=%p lookup=%p\n", (void*)s_translator.instance, (void*)s_translator.fromChinese);
+    }
+    if (!s_translator.instance || !s_translator.fromChinese) return text;
+    auto data = il2::Invoke(s_translator.instance, nullptr);
+    if (!data) return text;
+    void* args[] = { text };
+    auto result = il2::Invoke(s_translator.fromChinese, data, args);
+    return result ? result : text;
+}
+
+// True when the text still holds Chinese ideographs and no Hangul, i.e. no translation was found.
+bool IsUntranslated(Il2CppObject* str) {
+    __try {
+        if (!str) return true;
+        int len = *(int*)((char*)str + 0x10);
+        if (len <= 0 || len > 64) return true;
+        const wchar_t* chars = (const wchar_t*)((char*)str + 0x14);
+        bool ideograph = false;
+        for (int i = 0; i < len; i++) {
+            if (chars[i] >= 0xAC00 && chars[i] <= 0xD7A3) return false;
+            ideograph |= chars[i] >= 0x4E00 && chars[i] <= 0x9FFF;
+        }
+        return ideograph;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+}
+
+bool ReadGameName(Il2CppObject* playerObj, char* utf8, int size) {
+    Il2CppObject* raw = ReadTableName(playerObj);
+    if (!raw) return false;
+    Il2CppObject* shown = Translate(raw);
+    if (IsUntranslated(shown)) return false;
+    if (!StringToUtf8(shown, utf8, size)) return false;
+    // Translated texts can carry TextMeshPro markup such as <font=...>.
+    char* write = utf8;
+    bool inTag = false;
+    for (const char* read = utf8; *read; read++) {
+        if (*read == '<') inTag = true;
+        else if (*read == '>' && inTag) inTag = false;
+        else if (!inTag) *write++ = *read;
+    }
+    *write = 0;
+    return write != utf8;
+}
+
+// answered is false when the game could not be asked, so the caller retries instead of caching.
+std::string BuildESPName(Il2CppObject* playerObj, Il2CppObject* obj, ESPType type, bool& answered) {
+    answered = false;
+    char gameName[256];
+    if (ReadGameName(playerObj, gameName, sizeof(gameName))) {
+        answered = true;
+        return gameName;
+    }
+    // Prefab names are developer identifiers, so an untranslated object shows its category instead.
+    answered = true;
     return GetTypeFallbackName(type);
 }
 } // namespace
@@ -407,6 +509,11 @@ void UpdateViewMatrix() {
 }
 
 DWORD s_lastValidMainCtrl = 0;
+
+namespace {
+constexpr int kMaxNameLogs = 60;
+int s_nameLogs = 0;
+}
 
 namespace {
 // The tracked objects are static scenery, so the dictionary scan runs far below the tick rate.
@@ -539,8 +646,9 @@ void UpdateESPObjects() {
 
         if (!IsNpcFightTypeCategory(fightType)) continue;
 
-        bool isSecretWall = IsSecretWallSid(sid, fightType);
-        bool isSecretPortal = IsSecretPortalSid(sid, fightType);
+        bool hidden = HasHiddenName(playerObj);
+        bool isSecretPortal = IsSecretPortalSid(sid, fightType) && hidden;
+        bool isSecretWall = hidden && !isSecretPortal;
         bool isTreasureBox = IsRewardNpcFightType(fightType);
         bool isEventBox = (fightType == GetNpcEventFightType());
         bool isGenericNpc = g_ShowNPCESP && IsServiceNpcFightType(fightType);
@@ -571,7 +679,13 @@ void UpdateESPObjects() {
             s_nextNames.push_back({ gameTrans, sid, fightType, type, *cached });
         } else {
             bool answered = false;
-            obj.displayName = BuildESPName(gameTrans, type, answered);
+            obj.displayName = BuildESPName(playerObj, gameTrans, type, answered);
+            if (s_nameLogs < kMaxNameLogs) {
+                s_nameLogs++;
+                char raw[160] = "?";
+                StringToUtf8(ReadTableName(playerObj), raw, sizeof(raw));
+                ModLog("[GFR Mod] esp: sid=%d class=%d table=%s shown=%s\n", sid, (int)type, raw, obj.displayName.c_str());
+            }
             if (answered) s_nextNames.push_back({ gameTrans, sid, fightType, type, obj.displayName });
         }
 

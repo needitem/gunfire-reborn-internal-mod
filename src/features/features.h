@@ -23,6 +23,21 @@ void Init();
 void Tick();
 }
 
+namespace AutoFire {
+void Tick();
+void Shutdown();
+}
+
+namespace InfiniteJump {
+void Init();
+void Tick();
+}
+
+// Works from its own main-thread hook, so it has no Tick.
+namespace RelicUpgrade {
+void Init();
+}
+
 namespace NoRecoil {
 void Init();
 }

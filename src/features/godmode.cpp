@@ -77,11 +77,13 @@ void* s_grenadeKeys[kMaxGrenadeKeys] = {};
 int s_grenadeKeyCount = 0;
 void* s_longType = nullptr;
 void* s_strType = nullptr;
-void* s_floatType = nullptr;
-volatile LONG s_rapidLogs = 0;
 volatile LONG s_discoveryLogs = 0;
-constexpr int kMaxRapidLogs = 10;
-constexpr int kMaxDiscoveryLogs = 30;
+constexpr int kMaxDiscoveryLogs = 400;
+constexpr int kTypeName = 0x18;
+void* s_probedKeys[kKeyCache] = {};
+void* s_cdKeys[kKeyCache] = {};
+void* s_cdLast[kKeyCache] = {};
+double s_cdLastNumber[kKeyCache] = {};
 DWORD s_lastPoll = 0;
 
 void** s_heroDict = nullptr;
@@ -192,6 +194,207 @@ void UpdateDetour(void* self, void* method) {
     hkUpdate.Orig<void (*)(void*, void*)>()(self, method);
 }
 
+long long LongValue(const void* obj) {
+    long long size = *(const long long*)((const char*)obj + kObSize);
+    const uint32_t* digit = (const uint32_t*)((const char*)obj + kLongDigit);
+    long long count = size < 0 ? -size : size;
+    long long value = 0;
+    for (long long i = (count > 2 ? 2 : count) - 1; i >= 0; i--) value = (value << 30) | digit[i];
+    return size < 0 ? -value : value;
+}
+
+int DescribeObject(const void* obj, char* out, int room) {
+    if (!obj) return snprintf(out, room, "null");
+    const void* type = *(const void* const*)((const char*)obj + kObType);
+    const char* typeName = type ? *(const char* const*)((const char*)type + kTypeName) : nullptr;
+    if (!typeName) return snprintf(out, room, "?");
+    if (!strcmp(typeName, "int")) return snprintf(out, room, "%lld", LongValue(obj));
+    if (!strcmp(typeName, "float")) return snprintf(out, room, "%.3f", *(const double*)((const char*)obj + kFloatVal));
+    char text[kNameLen];
+    if (!strcmp(typeName, "str") && CopyName(obj, text)) return snprintf(out, room, "'%s'", text);
+    return snprintf(out, room, "<%.20s>", typeName);
+}
+
+// CPython 3.6 dict: ma_keys +0x20, ma_values +0x28; keys hold dk_size +0x8, dk_nentries +0x20, then the
+// index table and 24-byte { hash, key, value } entries.
+void DescribeDict(const void* dict, char* out, int room) {
+    out[0] = 0;
+    const char* keys = *(const char* const*)((const char*)dict + 0x20);
+    void* const* values = *(void* const* const*)((const char*)dict + 0x28);
+    if (!keys) return;
+    long long size = *(const long long*)(keys + 0x8);
+    long long entries = *(const long long*)(keys + 0x20);
+    if (size <= 0 || size > 0x10000 || entries < 0 || entries > size) return;
+    int indexBytes = size <= 0xff ? 1 : size <= 0xffff ? 2 : 4;
+    const char* first = keys + 0x28 + size * indexBytes;
+    int len = 0, shown = 0;
+    for (long long i = 0; i < entries && shown < 10 && len < room - 80; i++) {
+        const void* k = *(const void* const*)(first + i * 24 + 8);
+        const void* v = values ? values[i] : *(const void* const*)(first + i * 24 + 16);
+        if (!k || !v) continue;
+        len += DescribeObject(k, out + len, room - len);
+        len += snprintf(out + len, room - len, ":");
+        len += DescribeObject(v, out + len, room - len);
+        len += snprintf(out + len, room - len, " ");
+        shown++;
+    }
+}
+
+// The logic keeps m_ColdTime = { perform id : frame the cooldown ends } and m_CacheColdTime =
+// { perform id : frame it was last used }. Only weapon attack performs (m_AttPerform) are shortened,
+// so dodge, skills and grenades keep their own cooldowns.
+struct FakeLong {
+    long long refcnt;
+    void* type;
+    long long size;
+    uint32_t digit;
+    uint32_t pad;
+};
+constexpr int kLongPool = 1024;
+constexpr int kMaxAttackIds = 8;
+constexpr int kMaxRapidLogs = 12;
+FakeLong s_longPool[kLongPool];
+int s_longNext = 0;
+long long s_attackIds[kMaxAttackIds] = {};
+long long s_lastFire[kMaxAttackIds] = {};
+long long s_lastWritten[kMaxAttackIds] = {};
+int s_attackNext = 0;
+volatile LONG s_rapidLogs = 0;
+
+// Int objects are immutable and small ones are shared, so the entry gets a new object instead.
+// Pool objects are never freed by the interpreter; the replaced int leaks one reference.
+void* MakeLong(long long value) {
+    FakeLong& slot = s_longPool[s_longNext];
+    s_longNext = (s_longNext + 1) % kLongPool;
+    slot.refcnt = 1LL << 40;
+    slot.type = s_longType;
+    slot.size = 1;
+    slot.digit = (uint32_t)value;
+    return &slot;
+}
+
+int AttackIndex(long long id) {
+    for (int i = 0; i < kMaxAttackIds; i++)
+        if (s_attackIds[i] == id) return i;
+    return -1;
+}
+
+void** DictIntEntry(void* dict, long long id) {
+    const char* keys = *(const char* const*)((const char*)dict + 0x20);
+    void** values = *(void** const*)((const char*)dict + 0x28);
+    if (!keys) return nullptr;
+    long long size = *(const long long*)(keys + 0x8);
+    long long entries = *(const long long*)(keys + 0x20);
+    if (size <= 0 || size > 0x10000 || entries < 0 || entries > size) return nullptr;
+    int indexBytes = size <= 0xff ? 1 : size <= 0xffff ? 2 : 4;
+    char* first = (char*)keys + 0x28 + size * indexBytes;
+    for (long long i = 0; i < entries; i++) {
+        void* k = *(void**)(first + i * 24 + 8);
+        void** v = values ? &values[i] : (void**)(first + i * 24 + 16);
+        if (!k || !*v || *(void**)((char*)k + kObType) != s_longType) continue;
+        if (*(void**)((char*)*v + kObType) != s_longType) continue;
+        if (LongValue(k) == id) return v;
+    }
+    return nullptr;
+}
+
+void RapidFireLookup(void** slot, const char* name) {
+    if (!s_longType) return;
+    void* value = *slot;
+    if (!value) return;
+    if (!memcmp(name, "m_AttPerform", 13)) {
+        if (*(void**)((char*)value + kObType) != s_longType) return;
+        long long id = LongValue(value);
+        if (id <= 0 || AttackIndex(id) >= 0) return;
+        s_attackIds[s_attackNext] = id;
+        s_lastFire[s_attackNext] = 0;
+        s_lastWritten[s_attackNext] = 0;
+        s_attackNext = (s_attackNext + 1) % kMaxAttackIds;
+        ModLog("[GFR Mod] rapidfire: weapon attack perform %lld\n", id);
+        return;
+    }
+    bool cache = !memcmp(name, "m_CacheColdTime", 16);
+    if (!cache && memcmp(name, "m_ColdTime", 11)) return;
+    const void* type = *(void**)((char*)value + kObType);
+    const char* typeName = type ? *(const char* const*)((const char*)type + kTypeName) : nullptr;
+    if (!typeName || strcmp(typeName, "dict")) return;
+
+    for (int i = 0; i < kMaxAttackIds; i++) {
+        if (!s_attackIds[i]) continue;
+        void** entry = DictIntEntry(value, s_attackIds[i]);
+        if (!entry) continue;
+        long long frame = LongValue(*entry);
+        if (cache) { s_lastFire[i] = frame; continue; }
+        if (!g_RapidFire || g_FireRateMultiplier <= 1.0f) continue;
+        long long fired = s_lastFire[i];
+        long long remaining = frame - fired;
+        if (!fired || frame == s_lastWritten[i] || remaining <= 1 || remaining > 3000) continue;
+        long long shortened = (long long)(remaining / g_FireRateMultiplier + 0.5f);
+        if (shortened < 1) shortened = 1;
+        long long target = fired + shortened;
+        if (target >= frame || target <= 0 || target >= (1 << 30)) continue;
+        *entry = MakeLong(target);
+        s_lastWritten[i] = target;
+        if (s_rapidLogs < kMaxRapidLogs) {
+            InterlockedIncrement(&s_rapidLogs);
+            ModLog("[GFR Mod] rapidfire: perform %lld cooldown end %lld -> %lld (fired %lld)\n",
+                s_attackIds[i], frame, target, fired);
+        }
+    }
+}
+
+bool IsCooldownName(const char* name) {
+    for (const char* part : { "CD", "Cold", "Interval", "Perform", "Shoot", "Fire", "Relic", "Upgrade" })
+        if (strstr(name, part)) return true;
+    return false;
+}
+
+// Reports what the logic keeps under cooldown-like names: the type decides how fire rate can be changed.
+void ProbeCooldown(void** slot, void* key) {
+    size_t hash = ((uintptr_t)key >> 4) & (kKeyCache - 1);
+    bool isCD = s_cdKeys[hash] == key;
+    if (!isCD) {
+        if (s_probedKeys[hash] == key) return;
+        s_probedKeys[hash] = key;
+        if (s_strType && *(void**)((char*)key + kObType) != s_strType) return;
+        char probe[kNameLen];
+        if (!CopyName(key, probe) || !IsCooldownName(probe)) return;
+        s_cdKeys[hash] = key;
+    }
+    if (s_discoveryLogs >= kMaxDiscoveryLogs) return;
+
+    void* value = *slot;
+    if (!value) return;
+    void* type = *(void**)((char*)value + kObType);
+    if (!type) return;
+    const char* typeName = *(const char**)((char*)type + kTypeName);
+    if (!typeName) return;
+    char name[kNameLen];
+    if (!CopyName(key, name)) return;
+    bool isFloat = !strcmp(typeName, "float"), isInt = !strcmp(typeName, "int"), isDict = !strcmp(typeName, "dict");
+    bool isCode = !strcmp(typeName, "function") || !strcmp(typeName, "type");
+    bool relic = strstr(name, "Relic") || strstr(name, "Upgrade");
+    if (isCode && !relic && !strstr(name, "Cold") && !strstr(name, "CD")) return;
+    if (!strcmp(name, "m_Perform")) return;
+
+    double number = isFloat ? *(double*)((char*)value + kFloatVal) : isInt ? (double)LongValue(value)
+        : (double)*(long long*)((char*)value + kObSize);
+    if (s_cdLast[hash] == value && s_cdLastNumber[hash] == number) return;
+    s_cdLast[hash] = value;
+    s_cdLastNumber[hash] = number;
+
+    InterlockedIncrement(&s_discoveryLogs);
+    if (isFloat || isInt) {
+        ModLog("[GFR Mod] cdprobe: %s (%s) = %.4f\n", name, typeName, number);
+    } else if (isDict) {
+        char items[400];
+        DescribeDict(value, items, sizeof(items));
+        ModLog("[GFR Mod] cdprobe: %s (dict) size=%.0f {%s}\n", name, number, items);
+    } else {
+        ModLog("[GFR Mod] cdprobe: %s (%.24s)\n", name, typeName);
+    }
+}
+
 // Runs after every successful dict lookup in the logic interpreter, so it must stay cheap.
 void InspectLookup(void*** valueAddr, void* key) {
     __try {
@@ -208,34 +411,8 @@ void InspectLookup(void*** valueAddr, void* key) {
             return;
         }
 
-        if (g_RapidFire && s_floatType && g_FireRateMultiplier > 1.0f) {
-            if (!memcmp(name, "m_CDPerform", 12)) {
-                void* value = *slot;
-                if (value && *(void**)((char*)value + kObType) == s_floatType) {
-                    double* fval = (double*)((char*)value + kFloatVal);
-                    if (*fval > 0.001) {
-                        double before = *fval;
-                        *fval /= (double)g_FireRateMultiplier;
-                        if (s_rapidLogs < kMaxRapidLogs) {
-                            InterlockedIncrement(&s_rapidLogs);
-                            ModLog("[GFR Mod] rapidfire: m_CDPerform %.4f -> %.4f\n", before, *fval);
-                        }
-                    }
-                }
-                return;
-            }
-        }
-
-        if (s_discoveryLogs < kMaxDiscoveryLogs) {
-            if (!memcmp(name, "m_CD", 4) || !memcmp(name, "Perform", 7) ||
-                !memcmp(name, "m_UseInterval", 13) || !memcmp(name, "m_SteadyAtt", 11)) {
-                char probe[kNameLen];
-                if (CopyName(key, probe)) {
-                    InterlockedIncrement(&s_discoveryLogs);
-                    ModLog("[GFR Mod] rapidfire key: %s\n", probe);
-                }
-            }
-        }
+        if (name[0] == 'm' && name[1] == '_' && (name[2] == 'A' || name[2] == 'C')) RapidFireLookup(slot, name);
+        ProbeCooldown(slot, key);
 
         if (!s_heroDict) return;
         if (slot <= s_heroDict || (char*)slot >= (char*)s_heroDict + kAttrWindow) {
@@ -646,10 +823,6 @@ void InstallLogicHooks() {
     if (!logic) return;
 
     if (!s_syscallProtect) InitSyscallStub();
-    if (!s_floatType) {
-        s_floatType = (void*)GetProcAddress(logic, "PyFloat_Type");
-        ModLog("[GFR Mod] godmode: PyFloat_Type = %p\n", s_floatType);
-    }
 
     s_state = State::Failed;
     uint8_t* lookup = nullptr;

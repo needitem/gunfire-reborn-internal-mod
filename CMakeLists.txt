@@ -51,6 +51,9 @@ set(MOD_SOURCES
     src/features/aimbot.cpp
     src/features/godmode.cpp
     src/features/ammo.cpp
+    src/features/autofire.cpp
+    src/features/jump.cpp
+    src/features/relic.cpp
     src/features/norecoil.cpp
     src/features/esp.cpp
     src/hooks/hooks.cpp

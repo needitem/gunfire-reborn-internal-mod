@@ -23,6 +23,11 @@ void RenderMenu() {
             if (g_FastBullet)
                 ImGui::SliderFloat("Bullet Speed", &g_BulletSpeedMultiplier, 1.0f, 200.0f);
             ImGui::Checkbox("Rapid Fire [F10]", &g_RapidFire);
+            if (g_RapidFire)
+                ImGui::SliderFloat("Fire Rate x", &g_FireRateMultiplier, 1.0f, 20.0f, "%.1f");
+            ImGui::Checkbox("Auto Fire (hold LMB)", &g_AutoFire);
+            if (g_AutoFire)
+                ImGui::SliderInt("Click Interval ms", &g_AutoFireIntervalMs, 15, 150);
             ImGui::Separator();
             ImGui::Checkbox("No Recoil [F4]", &g_NoRecoil);
             ImGui::Checkbox("No Spread [F5]", &g_NoSpread);
@@ -37,11 +42,14 @@ void RenderMenu() {
         if (ImGui::BeginTabItem("Resources")) {
             ImGui::Checkbox("Infinite Ammo [F2]", &g_InfiniteAmmo);
             ImGui::Checkbox("Infinite Grenade", &g_InfiniteGrenade);
-            ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "Gold/Essence protected by Godmode");
+            ImGui::Checkbox("Infinite Gold", &g_InfiniteGold);
+            ImGui::Checkbox("Infinite Essence", &g_InfiniteEssence);
+            ImGui::Checkbox("Enhance Scrolls (experimental)", &g_UpgradeRelics);
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("Movement")) {
+            ImGui::Checkbox("Infinite Jump", &g_InfiniteJump);
             ImGui::Checkbox("Speed Boost [F3]", &g_SpeedBoost);
             if (g_SpeedBoost)
                 ImGui::SliderInt("Speed", &g_BoostedSpeed, 500, 2000);
@@ -82,19 +90,6 @@ static ImU32 GetESPColor(ESPType type) {
     }
 }
 
-struct Extent { float x, y, z; };
-
-static Extent GetESPExtent(ESPType type) {
-    switch (type) {
-    case ESPType::SecretWall:   return {2.0f, 1.5f, 0.5f};
-    case ESPType::SecretPortal: return {1.0f, 1.5f, 1.0f};
-    case ESPType::TreasureBox:  return {0.6f, 0.5f, 0.6f};
-    case ESPType::EventBox:     return {0.8f, 0.8f, 0.8f};
-    case ESPType::NPC:          return {0.5f, 1.0f, 0.5f};
-    default:                    return {0.7f, 0.7f, 0.7f};
-    }
-}
-
 void RenderESPOverlay() {
     if (!g_ImGuiInitialized || !g_pRenderTargetView) return;
 
@@ -114,12 +109,6 @@ void RenderESPOverlay() {
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-    constexpr int edges[12][2] = {
-        {0,1},{1,2},{2,3},{3,0},
-        {4,5},{5,6},{6,7},{7,4},
-        {0,4},{1,5},{2,6},{3,7}
-    };
-
     float viewProjection[16];
     bool haveMatrix = GetViewProjection(viewProjection);
 
@@ -128,59 +117,21 @@ void RenderESPOverlay() {
     for (const auto& obj : g_ESPObjects) {
         if (!haveMatrix) break;
         ImU32 color = GetESPColor(obj.type);
-        Extent ext = GetESPExtent(obj.type);
-
-        Vector3 corners[8] = {
-            {obj.worldPos.x - ext.x, obj.worldPos.y - ext.y, obj.worldPos.z - ext.z},
-            {obj.worldPos.x + ext.x, obj.worldPos.y - ext.y, obj.worldPos.z - ext.z},
-            {obj.worldPos.x + ext.x, obj.worldPos.y + ext.y, obj.worldPos.z - ext.z},
-            {obj.worldPos.x - ext.x, obj.worldPos.y + ext.y, obj.worldPos.z - ext.z},
-            {obj.worldPos.x - ext.x, obj.worldPos.y - ext.y, obj.worldPos.z + ext.z},
-            {obj.worldPos.x + ext.x, obj.worldPos.y - ext.y, obj.worldPos.z + ext.z},
-            {obj.worldPos.x + ext.x, obj.worldPos.y + ext.y, obj.worldPos.z + ext.z},
-            {obj.worldPos.x - ext.x, obj.worldPos.y + ext.y, obj.worldPos.z + ext.z},
-        };
-
-        Vector3 screen[8];
-        bool visible[8];
-        int visibleCount = 0;
-        for (int i = 0; i < 8; i++) {
-            visible[i] = ProjectToScreen(viewProjection, corners[i], screen[i], screenWidth, screenHeight);
-            if (visible[i]) visibleCount++;
-        }
-        if (visibleCount == 0) continue;
-
-        for (auto& e : edges) {
-            if (visible[e[0]] && visible[e[1]]) {
-                drawList->AddLine(
-                    ImVec2(screen[e[0]].x, screen[e[0]].y),
-                    ImVec2(screen[e[1]].x, screen[e[1]].y),
-                    color, 2.0f);
-            }
-        }
-
-        float maxY = -1.0f;
-        float centerX = 0.0f;
-        int centerCount = 0;
-        for (int i = 0; i < 8; i++) {
-            if (visible[i]) {
-                if (screen[i].y > maxY) maxY = screen[i].y;
-                centerX += screen[i].x;
-                centerCount++;
-            }
-        }
-        if (centerCount > 0) centerX /= centerCount;
+        Vector3 screen;
+        if (!ProjectToScreen(viewProjection, obj.worldPos, screen, screenWidth, screenHeight)) continue;
+        float centerX = screen.x;
+        float maxY = screen.y;
 
         const char* label = obj.displayName.empty() ? "Object" : obj.displayName.c_str();
-        char labelText[96];
-        sprintf_s(labelText, "%s %.0fm", label, obj.distance);
+        char labelText[160];
+        _snprintf_s(labelText, sizeof(labelText), _TRUNCATE, "%s %.0fm", label, obj.distance);
 
         ImVec2 textSize = ImGui::CalcTextSize(labelText);
         float textX = centerX - textSize.x * 0.5f;
-        float textY = maxY + 4.0f;
+        float textY = maxY - textSize.y * 0.5f;
 
         drawList->AddText(ImVec2(textX + 1, textY + 1), IM_COL32(0, 0, 0, 200), labelText);
-        drawList->AddText(ImVec2(textX, textY), IM_COL32(255, 255, 255, 255), labelText);
+        drawList->AddText(ImVec2(textX, textY), color, labelText);
     }
     ReleaseSRWLockShared(&g_ESPLock);
 

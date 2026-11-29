@@ -32,3 +32,4 @@ bool ProjectToScreen(const float* viewProjection, const Vector3& worldPos, Vecto
 void MultiplyMatrix(const float* a, const float* b, float* result);
 void UpdateViewMatrix();
 void UpdateESPObjects();
+

@@ -33,9 +33,31 @@ GameHook hkEnableCtrl{ "SkillBolt", "RayCastCartoon", "EnableCtrl", 16 };
 GameHook hkEnable{ "SkillBolt", "RayCastCartoon", "Enable", 14 };
 
 GameHook hkPartIndex{ "", "Mon_Hit_Part", "GetIndexByPartName", 1 };
-GameHook hkSetPerformCD{ "", "ASBaseShoot", "SetPerformCD", 0 };
+// Every weapon type recomputes AttackSkillBase.PerformCD in its own SetMainPerformCD override.
+constexpr const char* kShootClasses[] = {
+    "ASAllBulletShoot", "ASAutoChargeShoot", "ASAutoFire", "ASAutoShoot", "ASContinueShoot",
+    "ASDownLockUpShoot", "ASDownUpShoot", "ASQTE", "ASSingleChargeShoot", "ASSingleSecShoot",
+    "ASSingleShoot", "ASSummonSecSkill", "ASTwiceAutoShoot", "ASTwiceSingleShoot", "ASUpShoot",
+};
+constexpr int kShootClassCount = sizeof(kShootClasses) / sizeof(kShootClasses[0]);
+GameHook hkPerformCD[kShootClassCount];
 
-constexpr int kPerformCDOffset = 0x34;
+// Weapon classes only: career skills, devices, throwables and dodge keep their own timing.
+constexpr const char* kOnDownClasses[] = {
+    "ASAllBulletShoot", "ASAutoChargeShoot", "ASAutoFire", "ASAutoShoot", "ASClickAutoShoot", "ASContinueShoot",
+    "ASDownLockUpShoot", "ASDownSave", "ASDownUpShoot", "ASFlyswordShoot", "ASQTE", "ASSingleCanBreakShoot",
+    "ASSingleChargeShoot", "ASSingleSecOpenSS", "ASSingleSecShoot", "ASSingleShoot", "ASSummonSecSkill",
+    "ASSummonShot", "ASTwiceAutoShoot", "ASTwiceSingleShoot", "ASUpShoot",
+};
+constexpr int kOnDownClassCount = sizeof(kOnDownClasses) / sizeof(kOnDownClasses[0]);
+GameHook hkOnDown[kOnDownClassCount];
+volatile LONG s_onDownLogs = 0;
+float s_lastLoggedCD = 0.0f;
+
+int s_performCDOffset = 0x34;
+constexpr float kUnwritten = -12345.0f;
+constexpr int kMaxCDLogs = 12;
+volatile LONG s_cdLogs = 0;
 
 // GO_ENUM.MONSTER_PART values; 0 means the name matched no part.
 constexpr int kPartWeakness = 2;
@@ -153,14 +175,88 @@ float BulletSpeed(float speed) {
     return g_FastBullet ? speed * g_BulletSpeedMultiplier : speed;
 }
 
-void SetPerformCDDetour(void* self, void* method) {
-    hkSetPerformCD.Hit();
-    hkSetPerformCD.Orig<void (*)(void*, void*)>()(self, method);
-    if (g_RapidFire && self) {
-        __try {
-            *(float*)((char*)self + kPerformCDOffset) = 0.01f;
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+// The sentinel tells an override that recomputed the cooldown from one that left it alone, so a
+// cooldown is never divided twice.
+void ScalePerformCD(int index, void* self, void* method) {
+    GameHook& hook = hkPerformCD[index];
+    hook.Hit();
+    auto orig = hook.Orig<void (*)(void*, void*)>();
+    if (!self) { orig(self, method); return; }
+    float* cd = (float*)((char*)self + s_performCDOffset);
+    float before = *cd;
+    *cd = kUnwritten;
+    orig(self, method);
+    if (*cd == kUnwritten) { *cd = before; return; }
+    float computed = *cd;
+    if (g_RapidFire && computed > 0.0f && g_FireRateMultiplier > 1.0f) *cd = computed / g_FireRateMultiplier;
+    if (s_cdLogs < kMaxCDLogs) {
+        InterlockedIncrement(&s_cdLogs);
+        ModLog("[GFR Mod] rapidfire: %s cooldown %.4f -> %.4f\n", kShootClasses[index], computed, *cd);
     }
+}
+
+// Every weapon's OnDown fires only when Time.time - LastAttTime has passed PerformCD. Something rewrites
+// PerformCD after SetMainPerformCD, so it is shortened for the duration of the check instead. A derived
+// OnDown may call its base, hence the depth guard.
+thread_local int t_onDownDepth = 0;
+GameHook hkOnDownFunc{ "", "ASBaseShoot", "OnDownFunc", 0 };
+int s_onDownDelayOffset = 0x16c;
+bool ScaledOnDown(int index, void* self, void* method) {
+    GameHook& hook = hkOnDown[index];
+    hook.Hit();
+    auto orig = hook.Orig<bool (*)(void*, void*)>();
+    if (!self || t_onDownDepth > 0 || !g_RapidFire || g_FireRateMultiplier <= 1.0f) return orig(self, method);
+    float* cd = (float*)((char*)self + s_performCDOffset);
+    float original = *cd;
+    if (original <= 0.0f) return orig(self, method);
+    float shortened = original / g_FireRateMultiplier;
+    *cd = shortened;
+    t_onDownDepth++;
+    bool result = orig(self, method);
+    t_onDownDepth--;
+    if (*cd == shortened) *cd = original;
+    if (s_onDownLogs < kMaxCDLogs && s_lastLoggedCD != original) {
+        s_lastLoggedCD = original;
+        InterlockedIncrement(&s_onDownLogs);
+        ModLog("[GFR Mod] rapidfire: %s fire check cooldown %.4f -> %.4f\n", kOnDownClasses[index], original, shortened);
+    }
+    return result;
+}
+
+// While the trigger is held this runs every frame and calls OnDown once Time.time passes OnDownLastTime +
+// OnDownDelayTime. OnDown re-arms the delay with the unscaled PerformCD, so the wait is shortened here too.
+bool OnDownFuncDetour(void* self, void* method) {
+    hkOnDownFunc.Hit();
+    auto orig = hkOnDownFunc.Orig<bool (*)(void*, void*)>();
+    if (!self || !g_RapidFire || g_FireRateMultiplier <= 1.0f) return orig(self, method);
+    float* delay = (float*)((char*)self + s_onDownDelayOffset);
+    float original = *delay;
+    if (original <= 0.0f) return orig(self, method);
+    float shortened = original / g_FireRateMultiplier;
+    *delay = shortened;
+    bool result = orig(self, method);
+    if (*delay == shortened) *delay = original;
+    return result;
+}
+
+template <int N>
+bool OnDownDetour(void* self, void* method) { return ScaledOnDown(N, self, method); }
+
+template <int N>
+void AddOnDownHooks() {
+    hkOnDown[N] = GameHook{ "", kOnDownClasses[N], "OnDown", 0 };
+    AddHook(hkOnDown[N], &OnDownDetour<N>);
+    if constexpr (N + 1 < kOnDownClassCount) AddOnDownHooks<N + 1>();
+}
+
+template <int N>
+void PerformCDDetour(void* self, void* method) { ScalePerformCD(N, self, method); }
+
+template <int N>
+void AddPerformCDHooks() {
+    hkPerformCD[N] = GameHook{ "", kShootClasses[N], "SetMainPerformCD", 0 };
+    AddHook(hkPerformCD[N], &PerformCDDetour<N>);
+    if constexpr (N + 1 < kShootClassCount) AddPerformCDHooks<N + 1>();
 }
 
 void EnableCtrlDetour(void* self, void* skill, Vector3* start, Vector3* showStart, Vector3* end,
@@ -190,7 +286,11 @@ void Aimbot::Init() {
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
     AddHook(hkEnable, &EnableDetour);
     AddHook(hkPartIndex, &PartIndexDetour);
-    AddHook(hkSetPerformCD, &SetPerformCDDetour);
+    s_performCDOffset = il2::FieldOffset(il2::Class(g_ImgCSharp, "", "AttackSkillBase"), "PerformCD", s_performCDOffset);
+    AddPerformCDHooks<0>();
+    AddOnDownHooks<0>();
+    s_onDownDelayOffset = il2::FieldOffset(il2::Class(g_ImgCSharp, "", "ASBaseShoot"), "OnDownDelayTime", s_onDownDelayOffset);
+    AddHook(hkOnDownFunc, &OnDownFuncDetour);
 }
 
 void Aimbot::Tick() {
