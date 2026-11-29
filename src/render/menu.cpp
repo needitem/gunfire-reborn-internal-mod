@@ -46,6 +46,7 @@ void RenderMenu() {
             ImGui::Checkbox("Infinite Gold", &g_InfiniteGold);
             ImGui::Checkbox("Infinite Essence", &g_InfiniteEssence);
             ImGui::Checkbox("Enhance Scrolls", &g_UpgradeRelics);
+            ImGui::Checkbox("5 Inscriptions (4 exclusive + Gemini)", &g_MaxInscriptions);
             ImGui::EndTabItem();
         }
 

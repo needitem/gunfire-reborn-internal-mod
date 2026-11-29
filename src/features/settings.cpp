@@ -20,6 +20,7 @@ bool g_RapidFire = true;
 bool g_AutoFire = true;
 bool g_InfiniteJump = true;
 bool g_UpgradeRelics = true;
+bool g_MaxInscriptions = true;
 int g_FireIntervalMs = 80;
 int g_AutoFireIntervalMs = 40;
 float g_BulletSpeedMultiplier = 100.0f;

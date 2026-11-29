@@ -185,6 +185,7 @@ void UpdateDetour(void* self, void* method) {
         InterlockedExchange(&s_heroId, id);
     }
     hkUpdate.Orig<void (*)(void*, void*)>()(self, method);
+    Aimbot::RepeatHeldShot();
 }
 
 long long LongValue(const void* obj) {
@@ -208,6 +209,7 @@ struct FakeLong {
 };
 constexpr int kLongPool = 1024;
 constexpr int kMaxAttackIds = 8;
+constexpr float kLogicFps = 24.0f;
 FakeLong s_longPool[kLongPool];
 int s_longNext = 0;
 long long s_attackIds[kMaxAttackIds] = {};
@@ -278,12 +280,12 @@ void RapidFireLookup(void** slot, const char* name) {
         if (!entry) continue;
         long long frame = LongValue(*entry);
         if (cache) { s_lastFire[i] = frame; continue; }
-        float scale = Aimbot::RapidFireScale();
-        if (scale >= 1.0f || scale <= 0.0f) continue;
+        if (!g_RapidFire) continue;
         long long fired = s_lastFire[i];
         long long remaining = frame - fired;
         if (!fired || frame == s_lastWritten[i] || remaining <= 1 || remaining > 3000) continue;
-        long long shortened = (long long)(remaining * scale + 0.5f);
+        // The logic counts cooldowns in frames at kLogicFps (0.5 s showed up as 12 frames).
+        long long shortened = (long long)(g_FireIntervalMs * kLogicFps / 1000.0f + 0.5f);
         if (shortened < 1) shortened = 1;
         long long target = fired + shortened;
         if (target >= frame || target <= 0 || target >= (1 << 30)) continue;
@@ -330,12 +332,25 @@ void RelicLevelLookup(void** slot, const char* name) {
 struct MagazineSlot {
     void** slot;
     long long best;
+    unsigned lastUse;
     FakeLong object;
 };
-constexpr int kMagazineSlots = 16;
+constexpr int kMagazineSlots = 64;
 MagazineSlot s_magazines[kMagazineSlots] = {};
-int s_magazineNext = 0;
+unsigned s_magazineUse = 0;
 constexpr long long kRefillAt = 2;
+// HeroEquipWeapon.m_CurMaxBulletNum: the client's magazine size for the weapon in hand.
+void* s_clientMagazineMax = nullptr;
+
+// A tracked slot can be forgotten while many objects read m_CurBullet, and a slot first seen nearly empty
+// has no history. Without a fallback the magazine would then run to zero, and since the client never
+// reloads under Infinite Ammo every shot after that would deal no damage.
+long long RefillCount(long long best) {
+    int clientMax = 0;
+    if (s_clientMagazineMax) il2cpp_field_static_get_value(s_clientMagazineMax, &clientMax);
+    if (clientMax > best && clientMax <= 100000) return clientMax;
+    return best;
+}
 
 void MagazineLookup(void** slot) {
     void* value = *slot;
@@ -343,24 +358,146 @@ void MagazineLookup(void** slot) {
     long long count = LongValue(value);
     if (count < 0 || count > 100000) return;
     MagazineSlot* entry = nullptr;
-    for (auto& m : s_magazines)
+    MagazineSlot* oldest = &s_magazines[0];
+    for (auto& m : s_magazines) {
         if (m.slot == slot) { entry = &m; break; }
+        if (m.lastUse < oldest->lastUse) oldest = &m;
+    }
     if (!entry) {
-        entry = &s_magazines[s_magazineNext];
-        s_magazineNext = (s_magazineNext + 1) % kMagazineSlots;
+        entry = oldest;
         entry->slot = slot;
         entry->best = count;
-        return;
     }
-    if (!g_InfiniteAmmo || count >= entry->best) { entry->best = count; return; }
-    // Holding the count still made shots deal no damage, so it runs down as usual and is refilled only
-    // when the magazine is about to empty.
-    if (count > kRefillAt) return;
+    entry->lastUse = ++s_magazineUse;
+    if (!g_InfiniteAmmo || count > entry->best) { entry->best = count; return; }
+    // Holding the count still made shots deal no damage, so it runs down as usual and is refilled at half.
+    // Waiting until it is nearly empty is not enough: a shot that costs several bullets (charged shots)
+    // is refused once fewer than that remain, and the count then never drops to the refill point.
+    long long refill = RefillCount(entry->best);
+    if (refill <= count) return;
+    if (count > kRefillAt && count * 2 > refill) return;
+    entry->best = refill;
     entry->object.refcnt = 1LL << 40;
     entry->object.type = s_longType;
     entry->object.size = 1;
-    entry->object.digit = (uint32_t)entry->best;
+    entry->object.digit = (uint32_t)refill;
     *slot = &entry->object;
+}
+
+// Weapon inscriptions, from the logic's own code (cominscription):
+//   ResetInscription:  iNum = self.m_InscriptionNum, then ChooseInscription(iNum, ...)
+//   ChooseInscription: for type in (GEMINI, EXCLUSIVE, RARE): up to GetRestTypeNum(type) picks, each made when
+//                      Random(10000) < InscriptionTypeProb[type][weapon grade]; normal and rare fill the rest
+//   GetRestTypeNum:    Gemini limit is BASE_GEMINI_NUM (+ run bonus); the exclusive limit is the run's
+//                      WarMgr.m_Data['ExclusiveInscription']
+// So five slots, both probabilities at 10000 and an exclusive limit of four give one Gemini and four
+// exclusive inscriptions, as far as the weapon's own exclusive list allows.
+constexpr int kInscriptionCount = 5;
+constexpr int kInscriptionTypeGemini = 3;
+constexpr int kInscriptionTypeExclusive = 4;
+FakeLong s_inscriptionCount = {};
+FakeLong s_certainProb = {};
+FakeLong s_exclusiveLimit = {};
+constexpr int kExclusiveCount = 4;
+bool s_resetPending = false;
+struct SavedProb {
+    void** slot;
+    void* original;
+};
+SavedProb s_savedProbs[64] = {};
+int s_savedProbCount = 0;
+void* s_patchedProbDict = nullptr;
+
+void* ConstLong(FakeLong& object, long long value) {
+    object.refcnt = 1LL << 40;
+    object.type = s_longType;
+    object.size = value ? 1 : 0;
+    object.digit = (uint32_t)value;
+    return &object;
+}
+
+// Calls visit(key, valueSlot) for every live entry of a CPython 3.6 dict.
+template <class F>
+void ForEachDictEntry(void* dict, F visit) {
+    const char* keys = *(const char* const*)((const char*)dict + 0x20);
+    void** values = *(void** const*)((const char*)dict + 0x28);
+    if (!keys) return;
+    long long size = *(const long long*)(keys + 0x8);
+    long long entries = *(const long long*)(keys + 0x20);
+    if (size <= 0 || size > 0x10000 || entries < 0 || entries > size) return;
+    int indexBytes = size <= 0xff ? 1 : size <= 0xffff ? 2 : 4;
+    char* first = (char*)keys + 0x28 + size * indexBytes;
+    for (long long i = 0; i < entries; i++) {
+        void* k = *(void**)(first + i * 24 + 8);
+        void** v = values ? &values[i] : (void**)(first + i * 24 + 16);
+        if (k && *v) visit(k, v);
+    }
+}
+
+bool IsType(const void* obj, const char* want) {
+    const void* type = *(const void* const*)((const char*)obj + kObType);
+    const char* typeName = type ? *(const char* const*)((const char*)type + kTypeName) : nullptr;
+    return typeName && !strcmp(typeName, want);
+}
+
+void RestoreInscriptionProbs() {
+    for (int i = 0; i < s_savedProbCount; i++) *s_savedProbs[i].slot = s_savedProbs[i].original;
+    s_savedProbCount = 0;
+    s_patchedProbDict = nullptr;
+}
+
+void PatchInscriptionProbs(void* table) {
+    if (!IsType(table, "dict") || table == s_patchedProbDict) return;
+    RestoreInscriptionProbs();
+    s_patchedProbDict = table;
+    void* certain = ConstLong(s_certainProb, 10000);
+    ForEachDictEntry(table, [&](void* type, void** grades) {
+        if (*(void**)((char*)type + kObType) != s_longType) return;
+        long long id = LongValue(type);
+        if ((id != kInscriptionTypeGemini && id != kInscriptionTypeExclusive) || !IsType(*grades, "dict")) return;
+        ForEachDictEntry(*grades, [&](void*, void** prob) {
+            if (*(void**)((char*)*prob + kObType) != s_longType || s_savedProbCount >= 64) return;
+            s_savedProbs[s_savedProbCount++] = { prob, *prob };
+            *prob = certain;
+        });
+    });
+}
+
+void InscriptionLookup(void** slot, const char* name) {
+    if (!s_longType) return;
+    // WarMgr.Query('ExclusiveInscription') reads the run's exclusive limit from the manager's m_Data dict.
+    if (!strcmp(name, "m_Data")) {
+        void* data = *slot;
+        if (!g_MaxInscriptions || !data || !IsType(data, "dict")) return;
+        ForEachDictEntry(data, [&](void* key, void** limit) {
+            char text[kNameLen];
+            if (!IsType(key, "str") || !CopyName(key, text) || strcmp(text, "ExclusiveInscription")) return;
+            if (*(void**)((char*)*limit + kObType) != s_longType || LongValue(*limit) >= kExclusiveCount) return;
+            *limit = ConstLong(s_exclusiveLimit, kExclusiveCount);
+        });
+        return;
+    }
+    // The table is read with a subscript, which this hook does not see, so it is reached through the
+    // attribute that holds it.
+    if (!strcmp(name, "m_WeaponGradeInfo")) {
+        if (!g_MaxInscriptions) { if (s_patchedProbDict) RestoreInscriptionProbs(); return; }
+        void* info = *slot;
+        if (!info || !IsType(info, "dict")) return;
+        ForEachDictEntry(info, [&](void* key, void** table) {
+            char text[kNameLen];
+            if (IsType(key, "str") && CopyName(key, text) && !strcmp(text, "InscriptionTypeProb")) PatchInscriptionProbs(*table);
+        });
+        return;
+    }
+    if (!g_MaxInscriptions) return;
+    if (!strcmp(name, "ResetInscription")) { s_resetPending = true; return; }
+    if (s_resetPending && !strcmp(name, "m_InscriptionNum")) {
+        s_resetPending = false;
+        void* value = *slot;
+        if (!value || *(void**)((char*)value + kObType) != s_longType) return;
+        if (LongValue(value) >= kInscriptionCount) return;
+        *slot = ConstLong(s_inscriptionCount, kInscriptionCount);
+    }
 }
 
 // Runs after every successful dict lookup in the logic interpreter, so it must stay cheap.
@@ -382,6 +519,8 @@ void InspectLookup(void*** valueAddr, void* key) {
         if (name[0] == 'm' && name[1] == '_' && (name[2] == 'A' || name[2] == 'C')) RapidFireLookup(slot, name);
         if (g_UpgradeRelics && (name[0] == 'A' || name[0] == 'G' || (name[0] == 'm' && name[2] == 'L') || (name[0] == 'm' && name[2] == 'M'))) RelicLevelLookup(slot, name);
         if (!memcmp(name, "m_CurBullet", 12)) MagazineLookup(slot);
+
+        if (name[0] == 'R' || (name[0] == 'm' && (name[2] == 'I' || name[2] == 'W' || name[2] == 'D'))) InscriptionLookup(slot, name);
 
         if (!s_heroDict) return;
         if (slot <= s_heroDict || (char*)slot >= (char*)s_heroDict + kAttrWindow) {
@@ -826,6 +965,8 @@ void InstallLogicHooks() {
 }
 
 void Godmode::Init() {
+    if (auto equip = il2::Class(g_ImgCSharp, "", "HeroEquipWeapon"))
+        s_clientMagazineMax = il2cpp_class_get_field_from_name(equip, "m_CurMaxBulletNum");
     auto sight = il2::Class(g_ImgCSharp, "", "Sight_logic");
     s_heroIdOff = il2::FieldOffset(sight, "HeroID", s_heroIdOff);
     AddHook(hkUpdate, &UpdateDetour);
@@ -858,6 +999,8 @@ void Godmode::Tick() {
 }
 
 void Godmode::Shutdown() {
+    // These logic values point at objects inside this module.
+    RestoreInscriptionProbs();
     RestorePatches();
 }
 

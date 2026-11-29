@@ -22,6 +22,7 @@ extern bool g_RapidFire;
 extern bool g_AutoFire;
 extern bool g_InfiniteJump;
 extern bool g_UpgradeRelics;
+extern bool g_MaxInscriptions;
 extern int g_FireIntervalMs;
 
 // Cooldown a weapon gets under Rapid Fire: the fixed interval, unless the weapon is already faster.

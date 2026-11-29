@@ -9,8 +9,8 @@ void Init();
 void Tick();
 void ClearTarget();
 void LogStatus();
-// Rapid Fire cooldown of the weapon in use as a fraction of its own; 1 while off.
-float RapidFireScale();
+// Main thread, once per frame: keeps a single-shot weapon firing while the button is held.
+void RepeatHeldShot();
 }
 
 namespace Godmode {

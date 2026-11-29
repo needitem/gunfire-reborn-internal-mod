@@ -2,8 +2,10 @@
 #include "settings.h"
 #include "../core/log.h"
 #include "../hooks/hooks.h"
+#include "../render/dx11.h"
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 constexpr float kMaxAimAngleDeg = 60.0f;
@@ -193,19 +195,40 @@ void ScalePerformCD(int index, void* self, void* method) {
 thread_local int t_onDownDepth = 0;
 GameHook hkOnDownFunc{ "", "ASBaseShoot", "OnDownFunc", 0 };
 int s_onDownDelayOffset = 0x16c;
-// Scaled cooldown of the weapon that last checked its trigger, as a fraction of its own, for the logic's
-// frame-based mirror.
-float s_cooldownScale = 1.0f;
+// Single-shot weapons get OnDown once per click, so holding the button fires one shot. The weapon whose
+// OnDown the game last called is remembered and RepeatHeldShot calls it again while the button stays down.
+constexpr const char* kClickClasses[] = {
+    "ASSingleShoot", "ASSummonShot", "ASSingleSecShoot", "ASSingleSecOpenSS", "ASTwiceSingleShoot",
+    "ASDownUpShoot",
+};
+struct HeldShot {
+    void* self;
+    void* method;
+    int index;
+    DWORD lastShot;
+};
+HeldShot s_held = {};
+bool s_repeating = false;
+
+bool IsClickClass(int index) {
+    for (const char* name : kClickClasses)
+        if (!strcmp(kOnDownClasses[index], name)) return true;
+    return false;
+}
+
 bool ScaledOnDown(int index, void* self, void* method) {
     GameHook& hook = hkOnDown[index];
     hook.Hit();
     auto orig = hook.Orig<bool (*)(void*, void*)>();
     if (!self || t_onDownDepth > 0 || !g_RapidFire) return orig(self, method);
+    if (!s_repeating) {
+        if (IsClickClass(index)) s_held = { self, method, index, GetTickCount() };
+        else s_held.self = nullptr;
+    }
     float* cd = (float*)((char*)self + s_performCDOffset);
     float original = *cd;
     if (original <= 0.0f) return orig(self, method);
     float shortened = RapidFireCooldown(original);
-    s_cooldownScale = shortened / original;
     if (shortened >= original) return orig(self, method);
     *cd = shortened;
     t_onDownDepth++;
@@ -271,9 +294,41 @@ void EnableDetour(void* self, void* skill, Vector3* start, Vector3* checkStart, 
 }
 }
 
-float Aimbot::RapidFireScale() {
-    return g_RapidFire ? s_cooldownScale : 1.0f;
+// AttackSkillBase.Prop (0x40) holds LastAttTime at +0x14; it moves when a shot went out.
+float LastAttackTime(void* self) {
+    void* prop = *(void**)((char*)self + 0x40);
+    return prop ? *(float*)((char*)prop + 0x14) : 0.0f;
 }
+
+void Aimbot::RepeatHeldShot() {
+    if (!s_held.self) return;
+    if (!g_RapidFire || !g_PhysicalFire.load(std::memory_order_relaxed)) {
+        s_held.self = nullptr;
+        return;
+    }
+    // A held OnDown alone keeps the weapon in its burst state and nothing comes out, so each shot is a full
+    // click: OnUp, then OnDown. A refused OnDown is simply tried again on the next frame.
+    DWORD now = GetTickCount();
+    if (now - s_held.lastShot < (DWORD)g_FireIntervalMs) return;
+    s_repeating = true;
+    __try {
+        float before = LastAttackTime(s_held.self);
+        if (auto up = il2cpp_class_get_method_from_name(*(Il2CppClass**)s_held.self, "OnUp", 0)) {
+            // Weapons that also fire on release check the same cooldown there.
+            float* cd = (float*)((char*)s_held.self + s_performCDOffset);
+            float original = *cd, shortened = RapidFireCooldown(original);
+            *cd = shortened;
+            ((void (*)(void*, void*))il2::MethodPointer(up))(s_held.self, up);
+            if (*cd == shortened) *cd = original;
+        }
+        ScaledOnDown(s_held.index, s_held.self, s_held.method);
+        if (LastAttackTime(s_held.self) != before) s_held.lastShot = now;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        s_held.self = nullptr;
+    }
+    s_repeating = false;
+}
+
 
 void Aimbot::Init() {
     auto bodyPartClass = il2::Class(g_ImgCSharp, "", "OCBodyPart");
