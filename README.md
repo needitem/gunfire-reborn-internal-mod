@@ -2,20 +2,50 @@
 
 A DLL injection mod for Gunfire Reborn with various gameplay enhancements.
 
-## Features (Hotkeys)
+## Features
 
-- **HOME** - Toggle menu
-- **F1** - Silent Aim (auto-aim to weak points)
-- **F2** - Infinite Ammo (primary + perform ammo stay full)
-- **F3** - Speed Boost + Higher Jump
-- **F4** - No Recoil
-- **F5** - No Spread
-- **F6** - Fast Bullet (100x speed)
-- **F10** - Weakness Hit (force weak-point style hit result)
-- **F11** - No Cooldown
-- **ALT (hold)** - ESP overlay (secret walls/portals, boxes, optional NPC)
-- **Middle Mouse Button (Wheel Click)** - Auto Pickup
-- **END** - Unload mod
+Open the menu with **HOME**; every option is there, and the ones with a hotkey are marked. **END** unloads the mod.
+
+Options marked *(host/solo)* change the game's logic, which runs on the host: they work when you host or play alone, and then apply to the whole run. Each of them shows its state under the option (waiting / applied / not found).
+
+**Combat**
+- **F1** Silent Aim: locks shots onto weak points, with an adjustable lock angle
+- **F8** Always Weak Hit
+- **F6** Fast Bullet, **F10** Rapid Fire, **F4** No Recoil, **F5** No Spread
+- Lucky Shot multiplier, Crit Damage multiplier, Explosion Radius multiplier, Element Damage multiplier *(host/solo)*
+- No Damage Cap *(host/solo)*
+
+**Defense**
+- **F7** Godmode
+
+**Resources**
+- **F2** Infinite Ammo (no ammo cost in the logic when hosting or solo, magazine refill otherwise), Infinite Grenade
+- Fill Gold / Fill Essence
+- Enhance Scrolls: every scroll is the enhanced form, from pickups, rewards and merchants *(host/solo)*
+- Weapon Inscriptions: up to six, one Gemini plus exclusive ones first and rare ones in the rest *(host/solo)*
+
+**Run** *(host/solo)*
+- Blessing Reroll on every layer, free
+- Take All: scroll choices, the Ascension goblet and event boxes let you take every option
+- Monster HP multiplier
+- Arsenal in Act 1
+- Never roll selected challenges or the Act 3 street-fight vault
+- Pick Scroll Drops, Pick Ascension Fusion
+
+**Movement**
+- **F3** Speed Boost and higher jump, Infinite Jump
+
+**ESP**
+- Secret rooms (the unopened rift, walls, portals), treasure chests, event chests and NPCs, each with its own switch
+- **Middle Mouse Button** pulls every dropped item to you
+
+Settings are saved to `gfr_mod.ini` next to the DLL.
+
+The game's logic keeps its own cheat check on gold, essence, speed and invincibility and marks a run it flags in the end-of-run statistics; the mod does nothing about that.
+
+### After a game update
+
+The logic-side options find their targets by name inside the game's embedded Python. When one stays at "not found", see the maintenance notes at the top of `src/features/logicmods.cpp`; the tools to dump and read the current logic are in `tools/logicdump/`.
 
 ## Build
 

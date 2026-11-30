@@ -13,11 +13,45 @@ extern bool g_AlwaysWeakHit;
 extern bool g_FastBullet;
 extern bool g_ESPEnabled;
 extern bool g_ShowNPCESP;
+// ESP categories; NPC also covers unclassified interactable objects.
+extern bool g_ESPSecretRoom;
+extern bool g_ESPTreasureBox;
+extern bool g_ESPEventBox;
 extern bool g_MenuVisible;
 extern bool g_InfiniteGrenade;
-extern bool g_InfiniteGold;
-extern bool g_InfiniteEssence;
+// One-shot requests from the menu: the logic hook fills the amount on its next read and clears them.
+extern bool g_FillGold;
+extern bool g_FillGoldTotal;
+extern bool g_FillEssence;
+// Half-angle of the cone around the crosshair in which Silent Aim locks onto a weak point.
+extern int g_AimLockAngle;
 extern bool g_MaxDefense;
+// Logic edits (logicmods.cpp).
+extern bool g_NoDamageCap;
+// Scroll choices and the Ascension goblet always offer "take all".
+extern bool g_ChooseAll;
+// Every shot is a Lucky Shot at this damage multiplier; 1 leaves the game alone.
+extern int g_LuckyMultiplier;
+// Multiplier on the explosion radius of weapons that explode; 1 leaves them alone.
+extern float g_ExplosionRadiusMultiplier;
+// Multiplier on the held weapons' critical damage value; 1 leaves it alone.
+extern float g_CritMultiplier;
+// Multiplier on the element-versus-health-type damage factors; 1 leaves them alone.
+extern float g_ElementMultiplier;
+// Multiplier on monster health, armor and shield; applies to monsters created after the change.
+extern float g_MonsterHealthMultiplier;
+extern bool g_FreeReroll;
+extern bool g_EarlyArmory;
+extern bool g_BanGlazed;
+extern bool g_BanDeathDelay;
+extern bool g_BanStreetVault;
+// Scroll and Ascension selections, indexed like kRelicNames and LogicMods::kTalents.
+constexpr int kMaxRelicPick = 256;
+constexpr int kMaxTalentPick = 32;
+extern bool g_PickRelics;
+extern bool g_RelicPick[kMaxRelicPick];
+extern bool g_PickFusion;
+extern bool g_TalentPick[kMaxTalentPick];
 extern bool g_RapidFire;
 extern bool g_AutoFire;
 extern bool g_InfiniteJump;

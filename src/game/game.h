@@ -60,6 +60,8 @@ bool GetTransformPosition(void* transform, Vector3& out);
 void SetPlayerSpeed(Il2CppObject* localPlayer, int speed);
 int GetPlayerSpeed(Il2CppObject* localPlayer);
 void SetJumpHeight(Il2CppObject* localPlayer, float height);
+void SetRelicChooseAllCount(Il2CppObject* localPlayer, int count);
+void ClearRelicChooseAllCount(Il2CppObject* localPlayer, int written);
 float GetJumpHeight(Il2CppObject* localPlayer);
 void AutoPickup();
 

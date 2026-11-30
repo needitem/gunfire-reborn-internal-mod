@@ -1,4 +1,6 @@
 #include "settings.h"
+#include "logicmods.h"
+#include "relicnames.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,17 +17,38 @@ bool g_AlwaysWeakHit = true;
 bool g_FastBullet = true;
 bool g_ESPEnabled = true;
 bool g_ShowNPCESP = true;
+bool g_ESPSecretRoom = true;
+bool g_ESPTreasureBox = true;
+bool g_ESPEventBox = true;
 bool g_MenuVisible = true;
 bool g_InfiniteGrenade = true;
-bool g_InfiniteGold = true;
-bool g_InfiniteEssence = true;
+int g_AimLockAngle = 180;
+bool g_NoDamageCap = false;
+int g_LuckyMultiplier = 1;
+float g_ExplosionRadiusMultiplier = 1.0f;
+float g_CritMultiplier = 1.0f;
+bool g_ChooseAll = false;
+float g_ElementMultiplier = 1.0f;
+float g_MonsterHealthMultiplier = 1.0f;
+bool g_FreeReroll = false;
+bool g_EarlyArmory = false;
+bool g_BanGlazed = false;
+bool g_BanDeathDelay = false;
+bool g_BanStreetVault = false;
+bool g_PickRelics = false;
+bool g_RelicPick[kMaxRelicPick] = {};
+bool g_PickFusion = false;
+bool g_TalentPick[kMaxTalentPick] = {};
+bool g_FillGold = false;
+bool g_FillGoldTotal = false;
+bool g_FillEssence = false;
 bool g_MaxDefense = true;
 bool g_RapidFire = true;
 bool g_AutoFire = true;
 bool g_InfiniteJump = true;
 bool g_UpgradeRelics = true;
 bool g_MaxInscriptions = true;
-int g_InscriptionCount = 4;
+int g_InscriptionCount = 6;
 int g_FireIntervalMs = 80;
 int g_AutoFireIntervalMs = 40;
 float g_BulletSpeedMultiplier = 100.0f;
@@ -55,6 +78,7 @@ struct Setting {
 // Limits match the menu sliders, so a hand-edited file cannot push a value out of range.
 const Setting kSettings[] = {
     { "SilentAim", &g_SilentAimEnabled },
+    { "AimLockAngle", nullptr, &g_AimLockAngle, nullptr, 1.0f, 180.0f },
     { "AlwaysWeakHit", &g_AlwaysWeakHit },
     { "FastBullet", &g_FastBullet },
     { "BulletSpeed", nullptr, nullptr, &g_BulletSpeedMultiplier, 1.0f, 200.0f },
@@ -65,21 +89,62 @@ const Setting kSettings[] = {
     { "Godmode", &g_MaxDefense },
     { "InfiniteAmmo", &g_InfiniteAmmo },
     { "InfiniteGrenade", &g_InfiniteGrenade },
-    { "InfiniteGold", &g_InfiniteGold },
-    { "InfiniteEssence", &g_InfiniteEssence },
     { "EnhanceScrolls", &g_UpgradeRelics },
     { "WeaponInscriptions", &g_MaxInscriptions },
-    { "InscriptionCount", nullptr, &g_InscriptionCount, nullptr, 0.0f, 5.0f },
+    { "InscriptionCount", nullptr, &g_InscriptionCount, nullptr, 0.0f, 6.0f },
+    { "LuckyMultiplier", nullptr, &g_LuckyMultiplier, nullptr, 1.0f, 1000000.0f },
+    { "ChooseAll", &g_ChooseAll },
+    { "NoDamageCap", &g_NoDamageCap },
+    { "ElementMultiplier", nullptr, nullptr, &g_ElementMultiplier, 1.0f, 20.0f },
+    { "ExplosionRadiusMultiplier", nullptr, nullptr, &g_ExplosionRadiusMultiplier, 1.0f, 15.0f },
+    { "CritMultiplier", nullptr, nullptr, &g_CritMultiplier, 1.0f, 100.0f },
+    { "MonsterHealthMultiplier", nullptr, nullptr, &g_MonsterHealthMultiplier, 0.1f, 1000.0f },
+    { "FreeReroll", &g_FreeReroll },
+    { "EarlyArmory", &g_EarlyArmory },
+    { "BanGlazed", &g_BanGlazed },
+    { "BanDeathDelay", &g_BanDeathDelay },
+    { "BanStreetVault", &g_BanStreetVault },
+    { "PickRelics", &g_PickRelics },
+    { "PickFusion", &g_PickFusion },
     { "InfiniteJump", &g_InfiniteJump },
     { "SpeedBoost", &g_SpeedBoost },
     { "Speed", nullptr, &g_BoostedSpeed, nullptr, 500.0f, 2000.0f },
     { "ESP", &g_ESPEnabled },
     { "ESPShowNPC", &g_ShowNPCESP },
+    { "ESPSecretRoom", &g_ESPSecretRoom },
+    { "ESPTreasureBox", &g_ESPTreasureBox },
+    { "ESPEventBox", &g_ESPEventBox },
     { "MenuVisible", &g_MenuVisible },
 };
 
 std::string s_settingsPath;
 std::string s_savedText;
+
+// Selections are stored as id lists, so they survive a reordered or extended table.
+template <class IdAt>
+std::string IdList(const bool* picked, int count, IdAt idAt) {
+    std::string list;
+    for (int i = 0; i < count; i++) {
+        if (!picked[i]) continue;
+        if (!list.empty()) list += ',';
+        list += std::to_string(idAt(i));
+    }
+    return list;
+}
+
+template <class IdAt>
+void ApplyIdList(const char* value, bool* picked, int count, IdAt idAt) {
+    for (int i = 0; i < count; i++) picked[i] = false;
+    for (const char* at = value; *at;) {
+        int id = atoi(at);
+        for (int i = 0; i < count; i++) {
+            if (idAt(i) == id) picked[i] = true;
+        }
+        at = strchr(at, ',');
+        if (!at) break;
+        at++;
+    }
+}
 
 std::string Serialize() {
     std::string text;
@@ -90,10 +155,20 @@ std::string Serialize() {
         else snprintf(line, sizeof(line), "%s=%.3f\n", s.name, *s.real);
         text += line;
     }
+    text += "Relics=" + IdList(g_RelicPick, kRelicNameCount, [](int i) { return kRelicNames[i].id; }) + "\n";
+    text += "Talents=" + IdList(g_TalentPick, LogicMods::kTalentCount, [](int i) { return LogicMods::kTalents[i].id; }) + "\n";
     return text;
 }
 
 void Apply(const char* name, const char* value) {
+    if (!strcmp(name, "Relics")) {
+        ApplyIdList(value, g_RelicPick, kRelicNameCount, [](int i) { return kRelicNames[i].id; });
+        return;
+    }
+    if (!strcmp(name, "Talents")) {
+        ApplyIdList(value, g_TalentPick, LogicMods::kTalentCount, [](int i) { return LogicMods::kTalents[i].id; });
+        return;
+    }
     for (const Setting& s : kSettings) {
         if (strcmp(s.name, name)) continue;
         if (s.flag) { *s.flag = atoi(value) != 0; return; }
@@ -111,7 +186,7 @@ void LoadSettings(const char* path) {
     s_settingsPath = path;
     FILE* file = nullptr;
     if (fopen_s(&file, path, "r") == 0 && file) {
-        char line[128];
+        char line[4096];
         while (fgets(line, sizeof(line), file)) {
             char* eq = strchr(line, '=');
             if (!eq) continue;

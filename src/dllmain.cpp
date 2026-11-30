@@ -8,6 +8,7 @@
 #include "features/features.h"
 #include "features/settings.h"
 #include "features/esp.h"
+#include "features/logicmods.h"
 #include "hooks/hooks.h"
 #include "render/dx11.h"
 
@@ -69,6 +70,19 @@ void TickFeatures() {
                 lastSpeedCheck = now;
                 if (GetPlayerSpeed(localPlayer) != g_BoostedSpeed) SetPlayerSpeed(localPlayer, g_BoostedSpeed);
             }
+        }
+
+        static DWORD lastChooseAll = 0;
+        static bool chooseAllWritten = false;
+        if (g_ChooseAll && now - lastChooseAll > 500) {
+            lastChooseAll = now;
+            if (auto localPlayer = GetLocalPlayer()) {
+                SetRelicChooseAllCount(localPlayer, 99);
+                chooseAllWritten = true;
+            }
+        } else if (!g_ChooseAll && chooseAllWritten) {
+            if (auto localPlayer = GetLocalPlayer()) ClearRelicChooseAllCount(localPlayer, 99);
+            chooseAllWritten = false;
         }
 
         Godmode::Tick();
@@ -137,6 +151,7 @@ void MainThread(HMODULE hModule) {
     Ammo::Init();
     NoRecoil::Init();
     InfiniteJump::Init();
+    LogicMods::Init();
 
     InstallHooks();
     if (!InstallDX11Hooks()) ModLog("[GFR Mod] DX11 hooks failed, menu and ESP disabled\n");
@@ -160,6 +175,8 @@ void MainThread(HMODULE hModule) {
 
     if (g_SpeedBoost) RestoreSpeed();
     // AutoFire::Shutdown();
+    WeakLock::Shutdown();
+    LogicMods::Shutdown();
     Godmode::Shutdown();
     Sleep(100);
     RemoveHooks();

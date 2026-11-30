@@ -196,6 +196,19 @@ bool IsSecretPortalSid(int sid, int fightType) {
     return sid == SID_SECRET_PORTAL || sid == SID_SECRET_PORTAL_2 || sid == SID_SECRET_PORTAL_3;
 }
 
+// The entrance to a treasure room before it is opened is not an NPC but a smashable build object
+// (WARRIOR_BUILD, 0x10000000): the logic's BuildSmashAction for these ids creates the hidden portal
+// when the rift is broken (cl_wardata/w3001/build: SmashObstacleCreateTransfer).
+// After a game update, list the current ids from a logic dump (see the top of logicmods.cpp):
+//   fn.py <dir> --refs SmashObstacleCreateTransfer     -> BuildSmashAction<id> is one rift each
+//   heapcode.py <dir> glob WARRIOR_BUILD               -> the build category bit
+// Only cl_wardata\w3001 was loaded in the dump these came from; another game mode may keep its own
+// build table under a different w<number> package.
+bool IsTreasureRiftBuild(int sid, int fightType) {
+    if ((fightType & 0xFF000000) != 0x10000000) return false;
+    return sid == 1015 || sid == 1016 || sid == 1026 || sid == 1044 || sid == 1045;
+}
+
 bool IsRewardNpcFightType(int fightType) {
     ResolveFightTypesFromGame();
     return ContainsFightType(g_FightTypeRuntime.rewardTypes, fightType);
@@ -640,14 +653,15 @@ void UpdateESPObjects() {
         int fightType = *(int*)((char*)playerObj + g_Off.fightType);
         int sid = *(int*)((char*)playerObj + g_Off.sid);
 
-        if (!IsNpcFightTypeCategory(fightType)) continue;
+        bool isRift = IsTreasureRiftBuild(sid, fightType);
+        if (!isRift && !IsNpcFightTypeCategory(fightType)) continue;
 
-        bool hidden = HasHiddenName(playerObj);
-        bool isSecretPortal = IsSecretPortalSid(sid, fightType) && hidden;
-        bool isSecretWall = hidden && !isSecretPortal;
-        bool isTreasureBox = IsRewardNpcFightType(fightType);
-        bool isEventBox = (fightType == GetNpcEventFightType());
-        bool isGenericNpc = g_ShowNPCESP && IsServiceNpcFightType(fightType);
+        bool hidden = !isRift && HasHiddenName(playerObj);
+        bool isSecretPortal = !isRift && IsSecretPortalSid(sid, fightType) && hidden;
+        bool isSecretWall = isRift || (hidden && !isSecretPortal);
+        bool isTreasureBox = !isRift && IsRewardNpcFightType(fightType);
+        bool isEventBox = !isRift && (fightType == GetNpcEventFightType());
+        bool isGenericNpc = !isRift && g_ShowNPCESP && IsServiceNpcFightType(fightType);
 
         auto gameTrans = *(Il2CppObject**)((char*)playerObj + g_Off.gameTrans);
         if (!gameTrans) continue;
@@ -663,6 +677,9 @@ void UpdateESPObjects() {
         }
 
         if (type == ESPType::Unknown && !g_ShowNPCESP) continue;
+        if ((type == ESPType::SecretWall || type == ESPType::SecretPortal) && !g_ESPSecretRoom) continue;
+        if (type == ESPType::TreasureBox && !g_ESPTreasureBox) continue;
+        if (type == ESPType::EventBox && !g_ESPEventBox) continue;
 
         Vector3 pos;
         g_GetPositionInjected(gameTrans, &pos);
@@ -670,7 +687,10 @@ void UpdateESPObjects() {
         ESPObject obj;
         obj.worldPos = pos;
         obj.type = type;
-        if (const std::string* cached = FindCachedName(gameTrans, sid, fightType, type)) {
+        if (isRift) {
+            // A build object has no NPC table entry to take a name from.
+            obj.displayName = "\xEB\xB3\xB4\xEB\xAC\xBC\xEB\xB0\xA9\x20\xEA\xB7\xA0\xEC\x97\xB4";
+        } else if (const std::string* cached = FindCachedName(gameTrans, sid, fightType, type)) {
             obj.displayName = *cached;
             s_nextNames.push_back({ gameTrans, sid, fightType, type, *cached });
         } else {

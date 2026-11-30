@@ -55,6 +55,9 @@ set(MOD_SOURCES
     src/features/jump.cpp
     src/features/norecoil.cpp
     src/features/esp.cpp
+    src/features/logicmods.cpp
+    src/features/weaklock.cpp
+    src/logic/pymem.cpp
     src/hooks/hooks.cpp
     src/render/dx11.cpp
     src/render/menu.cpp
@@ -71,4 +74,10 @@ target_include_directories(InternalAimbot PRIVATE
     ${IMGUI_DIR}/backends
     src
 )
+# Whole-program optimization and removal of unreferenced code for the release DLL.
+set_property(TARGET InternalAimbot PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+target_compile_options(InternalAimbot PRIVATE $<$<CONFIG:Release>:/Gy /Gw>)
+target_link_options(InternalAimbot PRIVATE $<$<CONFIG:Release>:/OPT:REF /OPT:ICF>)
+# Sources hold Korean scroll and talent names as UTF-8.
+target_compile_options(InternalAimbot PRIVATE /utf-8)
 target_link_libraries(InternalAimbot PRIVATE user32 minhook d3d11 dxgi)

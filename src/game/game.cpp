@@ -1,3 +1,4 @@
+#include <cmath>
 #include "game.h"
 #include "../core/log.h"
 #include "../features/settings.h"
@@ -18,6 +19,8 @@ Il2CppMethod* s_GetPlayer = nullptr;
 Il2CppMethod* s_GetMonsters = nullptr;
 Il2CppMethod* s_GetSpeed = nullptr;
 Il2CppMethod* s_SetSpeed = nullptr;
+Il2CppMethod* s_GetChooseAll = nullptr;
+Il2CppMethod* s_SetChooseAll = nullptr;
 Il2CppMethod* s_GetJumpHeight = nullptr;
 Il2CppMethod* s_SetJumpHeight = nullptr;
 Il2CppMethod* s_GetMainCameraCom = nullptr;
@@ -53,6 +56,8 @@ bool InitGame() {
     auto playerProp = il2::Class(g_ImgCSharp, "", "PlayerProp");
     s_GetSpeed = il2::Method(playerProp, "get_Speed", 0);
     s_SetSpeed = il2::Method(playerProp, "set_Speed", 1);
+    s_GetChooseAll = il2::Method(playerProp, "get_RelicChooseAllCnt", 0);
+    s_SetChooseAll = il2::Method(playerProp, "set_RelicChooseAllCnt", 1);
     s_GetJumpHeight = il2::Method(playerProp, "get_JumpHeight", 0);
     s_SetJumpHeight = il2::Method(playerProp, "set_JumpHeight", 1);
 
@@ -127,6 +132,25 @@ int GetPlayerSpeed(Il2CppObject* localPlayer) {
     return speed;
 }
 
+// The scroll choice screen offers "take all" from the client's own copy of the hero's charge count
+// (PlayerProp.RelicChooseAllCnt), which the logic only sends when the count is changed. The logic
+// side is made to read 99 in logicmods.cpp (Take All); this keeps the client's copy in step, or the
+// chest just closes after one pick.
+void SetRelicChooseAllCount(Il2CppObject* localPlayer, int count) {
+    auto prop = GetPlayerProp(localPlayer);
+    if (!prop || !s_GetChooseAll || !s_SetChooseAll) return;
+    int current = 0;
+    if (il2::Get(s_GetChooseAll, prop, current) && current < count) il2::Set(s_SetChooseAll, prop, count);
+}
+
+// Puts the client's copy back when Take All is switched off, if it still holds what was written.
+void ClearRelicChooseAllCount(Il2CppObject* localPlayer, int written) {
+    auto prop = GetPlayerProp(localPlayer);
+    if (!prop || !s_GetChooseAll || !s_SetChooseAll) return;
+    int current = 0;
+    if (il2::Get(s_GetChooseAll, prop, current) && current == written) il2::Set(s_SetChooseAll, prop, 0);
+}
+
 void SetJumpHeight(Il2CppObject* localPlayer, float height) {
     if (auto prop = GetPlayerProp(localPlayer)) il2::Set(s_SetJumpHeight, prop, height);
 }
@@ -171,15 +195,32 @@ void AutoPickup() {
 
         Vector3 playerPos;
         g_GetPositionInjected(playerTrans, &playerPos);
-        Vector3 targetPos = { playerPos.x, playerPos.y + 0.5f, playerPos.z };
 
+        // Items that are not picked up on contact (weapons, scrolls) stay where they are put. Dropped
+        // on one point they pile up, and a pile of overlapping objects is what made the game stutter
+        // after a few uses. So an item already within reach is left alone, and the rest are laid out
+        // on a spiral around the player, each on its own spot.
+        constexpr float kReach = 3.5f;
+        constexpr float kFirstRing = 1.2f;
+        constexpr float kRingStep = 0.35f;
+        constexpr float kGoldenAngle = 2.39996323f;
+        int placed = 0;
         for (int i = 0; i < scanCount; i++) {
             char* entry = (char*)entries + 0x20 + i * 24;
             if (*(int*)entry < 0) continue;
             auto obj = *(Il2CppObject**)(entry + 0x10);
             if (!obj || !*(Il2CppObject**)((char*)obj + g_Off.dropOpCom)) continue;
             auto gameTrans = *(Il2CppObject**)((char*)obj + g_Off.gameTrans);
-            if (gameTrans) g_SetPositionInjected(gameTrans, &targetPos);
+            if (!gameTrans) continue;
+            Vector3 at;
+            g_GetPositionInjected(gameTrans, &at);
+            float dx = at.x - playerPos.x, dy = at.y - playerPos.y, dz = at.z - playerPos.z;
+            if (dx * dx + dz * dz < kReach * kReach && dy > -2.0f && dy < 3.0f) continue;
+            float radius = kFirstRing + kRingStep * sqrtf((float)placed);
+            float angle = kGoldenAngle * (float)placed;
+            Vector3 targetPos = { playerPos.x + radius * cosf(angle), playerPos.y + 0.5f, playerPos.z + radius * sinf(angle) };
+            g_SetPositionInjected(gameTrans, &targetPos);
+            placed++;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         // Scene transitions invalidate object pointers for a few frames.

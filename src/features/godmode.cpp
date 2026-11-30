@@ -2,6 +2,7 @@
 #include "settings.h"
 #include "../core/log.h"
 #include "../hooks/hooks.h"
+#include "logicmods.h"
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +13,30 @@
 // The authoritative hero state lives in m1logic4.dll, which embeds CPython 3.6: the hero is a Python
 // object whose attribute dict holds m_ID, m_HP and m_Shield. PlayerProp on the il2cpp side is only a
 // replica, so damage is blocked where the dict stores a smaller value over m_HP / m_Shield.
+//
+// Maintenance after a game update (how to dump and read the logic is described at the top of
+// logicmods.cpp). This file works at two machine-code sites inside m1logic4.dll and on attribute
+// names the logic reads there:
+//   - kLookupSite / kStoreSite below are byte patterns in the interpreter's dict code. They belong to
+//     CPython, not to the game, and only move if the DLL is rebuilt with other compiler settings.
+//     The log line "pattern matched N times, expected 1" means one has to be found again: open
+//     m1logic4.dll in a disassembler, PyDict_GetItem (the call through dk_lookup, "call [rax+10h]")
+//     and insertdict (the store of the new value over the old one).
+//   - Health guard: attribute names m_HP, m_Shield, m_Armor on the hero (cl_warrior).
+//   - Currency fill: m_WarCash, m_TotalGainWarCash, m_WarGSCash.
+//   - Magazine refill: m_CurBullet (cl_item\component\combullet :: BulletModify).
+//   - Rapid fire: m_AttPerform, and the dicts m_ColdTime / m_CacheColdTime = {perform id: frame}
+//     (cl_container\performcon).
+//   - Inscriptions: cl_item\component\cominscription :: ResetInscription reads m_InscriptionNum,
+//     then ChooseInscription / GetRestTypeNum / GetProp; the module global MAX_INSCRIPTION_NUM (6)
+//     is the real ceiling; the table reached as InscriptionTypeProb and the run value
+//     "ExclusiveInscription" in the war manager's m_Data. Check with
+//       fn.py <dir> cominscription "ResetInscription|ChooseInscription|GetRestTypeNum|GetProp"
+//       heapcode.py <dir> glob MAX_INSCRIPTION_NUM INSCRIPTION_TYPE_GEMINI INSCRIPTION_TYPE_EXCLUSIVE
+//   - Scroll level on pickup: the lookups AddRelic ... m_Level ... m_MaxLevel ... GS2CAddRelic in
+//     that order (cl_container\reliccon, cl_reward :: RewardRelic). Merchant stock is handled in
+//     logicmods.cpp instead.
+// A name that the logic no longer reads simply never fires; the feature then does nothing.
 namespace {
 // PyDict_GetItem right at its dk_lookup call: rdx = key, r9 = &value_addr.
 constexpr char kLookupSite[] = "FF 50 10 48 85 C0 78 ? 48 8B ? 24 ? 48 8B 00 48 83 C4 ? ? ? ? C3";
@@ -81,6 +106,8 @@ DWORD s_lastPoll = 0;
 void** s_heroDict = nullptr;
 volatile LONG s_heroId = 0;
 int s_heroIdOff = 0xac;
+volatile DWORD s_lastUpdate = 0;
+constexpr DWORD kRunIdleMs = 3000;
 
 struct SavedArgs {
     void*** valueAddr;
@@ -98,9 +125,6 @@ void Publish() {
     bool on = g_MaxDefense;
     s_slots.hp = on ? s_found.hp : nullptr;
     s_slots.shield = on ? s_found.shield : nullptr;
-    s_slots.warcash = g_InfiniteGold ? s_found.warcash : nullptr;
-    s_slots.totalwarcash = g_InfiniteGold ? s_found.totalwarcash : nullptr;
-    s_slots.gscash = g_InfiniteEssence ? s_found.gscash : nullptr;
 }
 
 void ForgetHero() {
@@ -178,6 +202,7 @@ void NoteOutside(void** slot, void* key, const char* name) {
 
 void UpdateDetour(void* self, void* method) {
     hkUpdate.Hit();
+    s_lastUpdate = GetTickCount();
     LONG id = *(int*)((char*)self + s_heroIdOff);
     if (id != 0 && id != s_heroId) {
         ForgetHero();
@@ -185,6 +210,7 @@ void UpdateDetour(void* self, void* method) {
     }
     hkUpdate.Orig<void (*)(void*, void*)>()(self, method);
     Aimbot::RepeatHeldShot();
+    WeakLock::Tick();
 }
 
 long long LongValue(const void* obj) {
@@ -310,6 +336,9 @@ void* RelicLevelObject(int level) {
 }
 
 void RelicLevelLookup(void** slot, const char* name) {
+    // Fallback only: it raises the first level-1 read after AddRelic, which is the new scroll most of
+    // the time but not always. When logicmods.cpp has patched AddRelic itself, this stays out of the way.
+    if (LogicMods::AddRelicPatched()) return;
     if (!strcmp(name, "AddRelic")) { s_inAddRelic = true; s_raisedLevel = nullptr; return; }
     if (!strcmp(name, "GS2CAddRelic")) { s_inAddRelic = false; s_raisedLevel = nullptr; return; }
     if (!s_inAddRelic || !s_longType) return;
@@ -389,11 +418,15 @@ void MagazineLookup(void** slot) {
 //                      Random(10000) < InscriptionTypeProb[type][weapon grade]; normal and rare fill the rest
 //   GetRestTypeNum:    Gemini limit is BASE_GEMINI_NUM (+ run bonus); the exclusive limit is the run's
 //                      WarMgr.m_Data['ExclusiveInscription']
-// So with both probabilities at 10000 and the exclusive limit raised, a weapon rolls one Gemini, then every
-// exclusive inscription its own list allows, and normal or rare ones in the slots left over.
-// The game applies and shows at most five inscriptions on a weapon.
-constexpr int kMaxInscriptionCount = 5;
+// So with the three probabilities at 10000 and the exclusive limit raised, a weapon rolls one Gemini, then
+// every exclusive inscription its own list allows, and rare ones in the slots left over (normal ones only
+// when the rare list runs out too). The Gemini needs BASE_GEMINI_NUM raised from 0 to 1, which logicmods.cpp
+// does: without it a weapon gets a Gemini only in a run that has an "AdditionalGemini" effect.
+// Tested in game: a weapon ends up with at most six inscriptions (five plus one Gemini) even when the
+// count is 8, and a count of 10 breaks the dropped weapon (invisible, cannot be picked up).
+constexpr int kMaxInscriptionCount = 6;
 constexpr int kInscriptionTypeGemini = 3;
+constexpr int kInscriptionTypeRare = 2;
 constexpr int kInscriptionTypeExclusive = 4;
 // One object per count: weapons keep pointing at the one they were rolled with.
 FakeLong s_inscriptionCounts[kMaxInscriptionCount + 1] = {};
@@ -405,7 +438,8 @@ struct SavedProb {
     void** slot;
     void* original;
 };
-SavedProb s_savedProbs[64] = {};
+constexpr int kSavedProbs = 192;
+SavedProb s_savedProbs[kSavedProbs] = {};
 int s_savedProbCount = 0;
 void* s_patchedProbDict = nullptr;
 
@@ -415,6 +449,20 @@ void* ConstLong(FakeLong& object, long long value) {
     object.size = value ? 1 : 0;
     object.digit = (uint32_t)value;
     return &object;
+}
+
+// A menu button requests a one-time fill: the next time the logic reads gold or essence, the amount
+// is raised to a fixed value and spending works normally afterwards. The total-gained counter is
+// raised with the gold so the held amount never exceeds it.
+constexpr long long kCurrencyFill = 99999;
+FakeLong s_currencyFill = {};
+
+void FillCurrency(void** slot) {
+    void* value = *slot;
+    if (!value || !s_longType || *(void**)((char*)value + kObType) != s_longType) return;
+    auto size = *(intptr_t*)((char*)value + kObSize);
+    if (size > 1 || (size == 1 && *(uint32_t*)((char*)value + kLongDigit) >= kCurrencyFill)) return;
+    *slot = ConstLong(s_currencyFill, kCurrencyFill);
 }
 
 // Calls visit(key, valueSlot) for every live entry of a CPython 3.6 dict.
@@ -455,9 +503,12 @@ void PatchInscriptionProbs(void* table) {
     ForEachDictEntry(table, [&](void* type, void** grades) {
         if (*(void**)((char*)type + kObType) != s_longType) return;
         long long id = LongValue(type);
-        if ((id != kInscriptionTypeGemini && id != kInscriptionTypeExclusive) || !IsType(*grades, "dict")) return;
+        // Rare is made certain as well: ChooseInscription tries Gemini, exclusive, rare in that order, so
+        // the slots the exclusive list cannot fill go to rare inscriptions instead of normal ones.
+        bool wanted = id == kInscriptionTypeGemini || id == kInscriptionTypeExclusive || id == kInscriptionTypeRare;
+        if (!wanted || !IsType(*grades, "dict")) return;
         ForEachDictEntry(*grades, [&](void*, void** prob) {
-            if (*(void**)((char*)*prob + kObType) != s_longType || s_savedProbCount >= 64) return;
+            if (*(void**)((char*)*prob + kObType) != s_longType || s_savedProbCount >= kSavedProbs) return;
             s_savedProbs[s_savedProbCount++] = { prob, *prob };
             *prob = certain;
         });
@@ -527,7 +578,6 @@ void InspectLookup(void*** valueAddr, void* key) {
         if (name[0] == 'm' && name[1] == '_' && (name[2] == 'A' || name[2] == 'C')) RapidFireLookup(slot, name);
         if (g_UpgradeRelics && (name[0] == 'A' || name[0] == 'G' || (name[0] == 'm' && name[2] == 'L') || (name[0] == 'm' && name[2] == 'M'))) RelicLevelLookup(slot, name);
         if (!memcmp(name, "m_CurBullet", 12)) MagazineLookup(slot);
-
         if (name[0] == 'R' || (name[0] == 'm' && (name[2] == 'I' || name[2] == 'W' || name[2] == 'D'))) InscriptionLookup(slot, name);
 
         if (!s_heroDict) return;
@@ -537,9 +587,9 @@ void InspectLookup(void*** valueAddr, void* key) {
         }
         if (!memcmp(name, "m_HP", 5)) s_found.hp = slot;
         else if (!memcmp(name, "m_Shield", 9)) s_found.shield = slot;
-        else if (!memcmp(name, "m_WarCash", 10)) s_found.warcash = slot;
-        else if (!memcmp(name, "m_TotalGainWarCash", 19)) s_found.totalwarcash = slot;
-        else if (!memcmp(name, "m_WarGSCash", 12)) s_found.gscash = slot;
+        else if (!memcmp(name, "m_WarCash", 10)) { if (g_FillGold) { FillCurrency(slot); g_FillGold = false; } }
+        else if (!memcmp(name, "m_TotalGainWarCash", 19)) { if (g_FillGoldTotal) { FillCurrency(slot); g_FillGoldTotal = false; } }
+        else if (!memcmp(name, "m_WarGSCash", 12)) { if (g_FillEssence) { FillCurrency(slot); g_FillEssence = false; } }
 
         Attr& attr = s_heroAttrs[slot - s_heroDict];
         if (!attr.slot && CopyName(key, attr.name)) attr.slot = slot;
@@ -968,6 +1018,16 @@ void Godmode::Init() {
     auto sight = il2::Class(g_ImgCSharp, "", "Sight_logic");
     s_heroIdOff = il2::FieldOffset(sight, "HeroID", s_heroIdOff);
     AddHook(hkUpdate, &UpdateDetour);
+}
+
+// The local hero's id, for code outside this file that has to tell it from other heroes.
+int LocalHeroId() {
+    return s_heroId;
+}
+
+// True while the client is in a run: Sight_logic.Update only ticks there.
+bool LocalRunActive() {
+    return s_lastUpdate && GetTickCount() - s_lastUpdate < kRunIdleMs;
 }
 
 void Godmode::Tick() {

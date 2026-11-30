@@ -148,14 +148,17 @@ void Scan(const Vector3& camPos, const Vector3& camFwd) {
 }
 
 void Redirect(Vector3* end) {
-    if (!g_SilentAimEnabled || !end) return;
-    Vector3 target;
-    if (GetTarget(target)) {
-        *end = target;
-        InterlockedIncrement(&s_redirects);
-    } else {
-        InterlockedIncrement(&s_misses);
-    }
+    // Disabled: Silent Aim now uses the game's own weak-point auto lock (weaklock.cpp), which aims the
+    // shot before it is fired. Uncomment this and the scan in Aimbot::Tick to redirect the end point of
+    // the shot at the scanned target again.
+    // if (!g_SilentAimEnabled || !end) return;
+    // Vector3 target;
+    // if (GetTarget(target)) {
+    //     *end = target;
+    //     InterlockedIncrement(&s_redirects);
+    // } else {
+    //     InterlockedIncrement(&s_misses);
+    // }
 }
 
 // Runs when hits are packed for the server, so it covers every weapon type.
@@ -346,15 +349,16 @@ void Aimbot::Init() {
 }
 
 void Aimbot::Tick() {
-    if (!g_SilentAimEnabled) return;
-    Vector3 camPos, camFwd;
-    if (!GetCameraRay(camPos, camFwd)) return;
-
-    __try {
-        Scan(camPos, camFwd);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        SetTarget(nullptr);
-    }
+    // Disabled together with Redirect: the weak-point auto lock needs no target scan.
+    // if (!g_SilentAimEnabled) return;
+    // Vector3 camPos, camFwd;
+    // if (!GetCameraRay(camPos, camFwd)) return;
+    //
+    // __try {
+    //     Scan(camPos, camFwd);
+    // } __except (EXCEPTION_EXECUTE_HANDLER) {
+    //     SetTarget(nullptr);
+    // }
 }
 
 void Aimbot::ClearTarget() {
