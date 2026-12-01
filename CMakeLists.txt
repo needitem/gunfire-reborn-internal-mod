@@ -57,7 +57,10 @@ set(MOD_SOURCES
     src/features/esp.cpp
     src/features/logicmods.cpp
     src/features/weaklock.cpp
+    src/features/hitreport.cpp
+    src/features/pickup.cpp
     src/logic/pymem.cpp
+    src/logic/pycall.cpp
     src/hooks/hooks.cpp
     src/render/dx11.cpp
     src/render/menu.cpp

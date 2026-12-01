@@ -87,6 +87,7 @@ void TickFeatures() {
 
         Godmode::Tick();
         Ammo::Tick();
+        PickupRange::Tick();
         Aimbot::Tick();
         // Auto Fire is disabled: Rapid Fire covers it, so it is not needed.
         // AutoFire::Tick();
@@ -150,6 +151,8 @@ void MainThread(HMODULE hModule) {
     Godmode::Init();
     Ammo::Init();
     NoRecoil::Init();
+    HitReport::Init();
+    PickupRange::Init();
     InfiniteJump::Init();
     LogicMods::Init();
 
@@ -176,6 +179,7 @@ void MainThread(HMODULE hModule) {
     if (g_SpeedBoost) RestoreSpeed();
     // AutoFire::Shutdown();
     WeakLock::Shutdown();
+    PickupRange::Shutdown();
     LogicMods::Shutdown();
     Godmode::Shutdown();
     Sleep(100);

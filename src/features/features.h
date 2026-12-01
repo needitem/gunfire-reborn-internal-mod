@@ -36,3 +36,16 @@ void Tick();
 namespace NoRecoil {
 void Init();
 }
+
+// Radius inside which contact drops (gold, essence, ammunition) are collected.
+namespace PickupRange {
+void Init();
+void Tick();
+void Shutdown();
+}
+
+// Adds victims to the hit lists the game sends to the logic: shots through walls and area hits.
+namespace HitReport {
+void Init();
+const char* Status();
+}

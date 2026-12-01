@@ -2,8 +2,10 @@
 #include "dx11.h"
 #include "../features/settings.h"
 #include "../features/esp.h"
+#include "../features/features.h"
 #include "../features/logicmods.h"
 #include "../features/relicnames.h"
+#include "../features/blessingids.h"
 #include "imgui.h"
 #include <cstdio>
 #include <cmath>
@@ -11,6 +13,20 @@
 
 static void StatusLine(const char* text) {
     ImGui::TextDisabled("  %s", text);
+}
+
+// Every option sits under a header that says where it works. Client-side options act on what this
+// machine draws and sends and work in any game; the others edit the game logic (m1logic4.dll), which
+// only decides anything when this machine hosts the run or plays alone.
+enum class Scope { Anywhere, HostOrSolo };
+static const ImVec4 kAnywhereColor(0.45f, 0.85f, 0.45f, 1.0f);
+static const ImVec4 kHostColor(1.0f, 0.65f, 0.25f, 1.0f);
+
+static void ScopeHeader(Scope scope) {
+    ImGui::Spacing();
+    if (scope == Scope::Anywhere) ImGui::TextColored(kAnywhereColor, "Anywhere");
+    else ImGui::TextColored(kHostColor, "Host / solo only");
+    ImGui::Separator();
 }
 
 // A scroll list is long, so it is filtered by name and can be narrowed to the ticked ones.
@@ -48,6 +64,18 @@ static void RenderMonsterHealthSlider() {
     if (ImGui::SliderInt("Monster HP", &step, 0, count - 1, label)) g_MonsterHealthMultiplier = kSteps[step];
 }
 
+// Blessings have no name table yet, so they are ticked by id; * marks one the blessing NPC never offers.
+static void RenderBlessingPicker() {
+    ImGui::BeginChild("BlessingList", ImVec2(0, 160), true);
+    for (int i = 0; i < kBlessingCount && i < kMaxBlessingPick; i++) {
+        char label[32];
+        _snprintf_s(label, sizeof(label), _TRUNCATE, "%d%s##blessing", kBlessings[i].id, kBlessings[i].offered ? "" : " *");
+        if (i % 4) ImGui::SameLine(80.0f * (i % 4));
+        ImGui::Checkbox(label, &g_BlessingPick[i]);
+    }
+    ImGui::EndChild();
+}
+
 static void RenderFusionPicker() {
     int hero = 0;
     for (int i = 0; i < LogicMods::kTalentCount && i < kMaxTalentPick; i++) {
@@ -69,15 +97,38 @@ void RenderMenu() {
     ImGui::SetNextWindowSize(ImVec2(340, 420), ImGuiCond_FirstUseEver);
     ImGui::Begin("GFR Mod [HOME]", &g_MenuVisible);
 
+    ImGui::TextColored(kAnywhereColor, "Anywhere");
+    ImGui::SameLine();
+    ImGui::TextDisabled("works in any game, also as a guest");
+    ImGui::TextColored(kHostColor, "Host / solo");
+    ImGui::SameLine();
+    ImGui::TextDisabled("changes the game logic, which runs on the host");
+    ImGui::Separator();
+
     if (ImGui::BeginTabBar("MainTabs")) {
 
         if (ImGui::BeginTabItem("Combat")) {
+            ScopeHeader(Scope::Anywhere);
             ImGui::Checkbox("Silent Aim [F1] (weak-point lock)", &g_SilentAimEnabled);
             if (g_SilentAimEnabled) {
                 ImGui::SliderInt("Lock Angle", &g_AimLockAngle, 1, 180);
                 StatusLine(WeakLock::Status());
             }
             ImGui::Checkbox("Always Weak Hit [F8]", &g_AlwaysWeakHit);
+            ImGui::Checkbox("Fast Bullet [F6]", &g_FastBullet);
+            if (g_FastBullet)
+                ImGui::SliderFloat("Bullet Speed", &g_BulletSpeedMultiplier, 1.0f, 200.0f);
+            ImGui::Checkbox("No Recoil [F4]", &g_NoRecoil);
+            ImGui::Checkbox("No Spread [F5]", &g_NoSpread);
+            ImGui::Checkbox("Shoot Through Walls", &g_HitThroughWalls);
+            if (g_HitThroughWalls)
+                ImGui::SliderFloat("Crosshair Angle", &g_WallHitAngle, 1.0f, 45.0f, "%.0f deg");
+            ImGui::SliderFloat("Area Hit m", &g_AreaHitRadius, 0.0f, 100.0f, g_AreaHitRadius > 0.0f ? "%.0f" : "off");
+            if (g_HitThroughWalls || g_AreaHitRadius > 0.0f) StatusLine(HitReport::Status());
+            // As a guest a bullet still stops at its own pierce count; hosting removes that limit.
+            if (g_AreaHitRadius > 0.0f) StatusLine(LogicMods::Status(LogicMods::Pierce));
+
+            ScopeHeader(Scope::HostOrSolo);
             ImGui::SliderFloat("Element Damage x", &g_ElementMultiplier, 1.0f, 20.0f, "%.1f");
             if (g_ElementMultiplier > 1.0f) StatusLine(LogicMods::Status(LogicMods::Elements));
             ImGui::SliderFloat("Explosion Radius x", &g_ExplosionRadiusMultiplier, 1.0f, 15.0f, "%.1f");
@@ -97,10 +148,6 @@ void RenderMenu() {
                 if (ImGui::InputInt("Lucky Shot x (always)", &typed, 0, 0)) g_LuckyMultiplier = typed < 1 ? 1 : typed > 1000000 ? 1000000 : typed;
             }
             if (g_LuckyMultiplier > 1) StatusLine(LogicMods::Status(LogicMods::Luck));
-            ImGui::Separator();
-            ImGui::Checkbox("Fast Bullet [F6]", &g_FastBullet);
-            if (g_FastBullet)
-                ImGui::SliderFloat("Bullet Speed", &g_BulletSpeedMultiplier, 1.0f, 200.0f);
             ImGui::Checkbox("Rapid Fire [F10]", &g_RapidFire);
             if (g_RapidFire)
                 ImGui::SliderInt("Shot Interval ms", &g_FireIntervalMs, 20, 500);
@@ -108,22 +155,25 @@ void RenderMenu() {
             // ImGui::Checkbox("Auto Fire (hold LMB)", &g_AutoFire);
             // if (g_AutoFire)
             //     ImGui::SliderInt("Click Interval ms", &g_AutoFireIntervalMs, 15, 150);
-            ImGui::Separator();
-            ImGui::Checkbox("No Recoil [F4]", &g_NoRecoil);
-            ImGui::Checkbox("No Spread [F5]", &g_NoSpread);
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("Defense")) {
+            ScopeHeader(Scope::HostOrSolo);
             ImGui::Checkbox("Godmode [F7]", &g_MaxDefense);
             if (g_MaxDefense) StatusLine(LogicMods::Status(LogicMods::GodBit));
             ImGui::EndTabItem();
         }
 
         if (ImGui::BeginTabItem("Resources")) {
+            // Infinite Ammo was seen working as a guest; the status line below it reports the
+            // logic-side part, which only applies when hosting or solo.
+            ScopeHeader(Scope::Anywhere);
             ImGui::Checkbox("Infinite Ammo [F2]", &g_InfiniteAmmo);
             if (g_InfiniteAmmo) StatusLine(LogicMods::Status(LogicMods::FreeAmmo));
             ImGui::Checkbox("Infinite Grenade", &g_InfiniteGrenade);
+
+            ScopeHeader(Scope::HostOrSolo);
             if (ImGui::Button("Fill Gold (99999)")) g_FillGold = g_FillGoldTotal = true;
             ImGui::SameLine();
             if (ImGui::Button("Fill Essence (99999)")) g_FillEssence = true;
@@ -137,10 +187,19 @@ void RenderMenu() {
         }
 
         if (ImGui::BeginTabItem("Run")) {
+            ScopeHeader(Scope::HostOrSolo);
             ImGui::Checkbox("Blessing Reroll (every layer, free)", &g_FreeReroll);
             if (g_FreeReroll) StatusLine(LogicMods::Status(LogicMods::Reroll));
             ImGui::Checkbox("Take All (scroll choices, Ascension goblet, event boxes)", &g_ChooseAll);
             if (g_ChooseAll) StatusLine(LogicMods::Status(LogicMods::ChooseAll));
+            ImGui::Checkbox("Ignore Invincibility (monsters; also the hero's own)", &g_IgnoreInvincible);
+            if (g_IgnoreInvincible) StatusLine(LogicMods::Status(LogicMods::Immunity));
+            ImGui::Checkbox("No Spawn Delay", &g_NoSpawnDelay);
+            if (g_NoSpawnDelay) StatusLine(LogicMods::Status(LogicMods::SpawnDelay));
+            if (ImGui::Button("Spawn All Waves")) g_SpawnAllRequested = true;
+            ImGui::SameLine();
+            if (ImGui::Button("Kill Monsters In Room")) g_KillRoomRequested = true;
+            StatusLine(LogicMods::Status(LogicMods::LogicCall));
             RenderMonsterHealthSlider();
             if (g_MonsterHealthMultiplier != 1.0f) StatusLine(LogicMods::Status(LogicMods::Monsters));
             ImGui::Checkbox("Arsenal in Act 1 (two saves)", &g_EarlyArmory);
@@ -153,9 +212,17 @@ void RenderMenu() {
             if (g_BanGlazed || g_BanDeathDelay || g_BanStreetVault) StatusLine(LogicMods::Status(LogicMods::Challenges));
             ImGui::Separator();
             ImGui::Checkbox("Pick Scroll Drops", &g_PickRelics);
-            if (g_PickRelics) {
-                StatusLine(LogicMods::Status(LogicMods::Relics));
-                RenderScrollPicker();
+            if (g_PickRelics) StatusLine(LogicMods::Status(LogicMods::Relics));
+            RenderScrollPicker();
+            if (ImGui::Button("Give Ticked Scrolls Now")) g_GiveRelicsRequested = true;
+            StatusLine(LogicMods::Status(LogicMods::LogicCall));
+            ImGui::Separator();
+            if (ImGui::CollapsingHeader("Blessings (by id)")) {
+                RenderBlessingPicker();
+                if (ImGui::Button("Give Ticked Blessings")) g_GiveBlessingsRequested = true;
+                ImGui::SameLine();
+                if (ImGui::Button("Remove Ticked")) g_RemoveBlessingsRequested = true;
+                StatusLine(LogicMods::Status(LogicMods::LogicCall));
             }
             ImGui::Separator();
             ImGui::Checkbox("Pick Ascension Fusion (6+ from other heroes)", &g_PickFusion);
@@ -167,6 +234,7 @@ void RenderMenu() {
         }
 
         if (ImGui::BeginTabItem("Movement")) {
+            ScopeHeader(Scope::Anywhere);
             ImGui::Checkbox("Infinite Jump", &g_InfiniteJump);
             ImGui::Checkbox("Speed Boost [F3]", &g_SpeedBoost);
             if (g_SpeedBoost)
@@ -175,6 +243,7 @@ void RenderMenu() {
         }
 
         if (ImGui::BeginTabItem("ESP")) {
+            ScopeHeader(Scope::Anywhere);
             ImGui::Checkbox("ESP Enabled", &g_ESPEnabled);
             ImGui::Checkbox("Secret Room (rift, wall, portal)", &g_ESPSecretRoom);
             ImGui::Checkbox("Treasure Chest", &g_ESPTreasureBox);
@@ -188,6 +257,9 @@ void RenderMenu() {
         }
 
         if (ImGui::BeginTabItem("Other")) {
+            ScopeHeader(Scope::Anywhere);
+            ImGui::SliderFloat("Pickup Range x", &g_PickupRangeMultiplier, 1.0f, 100.0f, "%.0f");
+            ImGui::TextDisabled("  gold, essence, ammunition: collected from this many times farther");
             ImGui::Text("Mouse Wheel = Auto Pickup");
             ImGui::Text("END = Exit Mod");
             ImGui::EndTabItem();

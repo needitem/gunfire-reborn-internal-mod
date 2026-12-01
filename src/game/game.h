@@ -53,6 +53,9 @@ Il2CppObject* GetLocalPlayer();
 Il2CppObject* GetPlayerProp(void* playerObject);
 bool IsLocalPlayer(void* playerObject);
 Il2CppObject* GetMonsters();
+// False for a monster a shot is wasted on: dead, petrified, or invincible (the last one counts as a
+// target again while Ignore Invincibility is on). Uses the game's own NewPlayerObject checks.
+bool IsShootable(Il2CppObject* monster);
 
 bool GetCameraRay(Vector3& pos, Vector3& forward);
 bool GetTransformPosition(void* transform, Vector3& out);

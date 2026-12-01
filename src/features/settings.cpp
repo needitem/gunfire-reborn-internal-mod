@@ -26,8 +26,14 @@ int g_AimLockAngle = 180;
 bool g_NoDamageCap = false;
 int g_LuckyMultiplier = 1;
 float g_ExplosionRadiusMultiplier = 1.0f;
+float g_PickupRangeMultiplier = 1.0f;
+bool g_HitThroughWalls = false;
+float g_WallHitAngle = 5.0f;
+float g_AreaHitRadius = 0.0f;
 float g_CritMultiplier = 1.0f;
 bool g_ChooseAll = false;
+bool g_IgnoreInvincible = false;
+bool g_NoSpawnDelay = false;
 float g_ElementMultiplier = 1.0f;
 float g_MonsterHealthMultiplier = 1.0f;
 bool g_FreeReroll = false;
@@ -37,6 +43,12 @@ bool g_BanDeathDelay = false;
 bool g_BanStreetVault = false;
 bool g_PickRelics = false;
 bool g_RelicPick[kMaxRelicPick] = {};
+std::atomic<bool> g_GiveRelicsRequested{ false };
+std::atomic<bool> g_KillRoomRequested{ false };
+std::atomic<bool> g_SpawnAllRequested{ false };
+std::atomic<bool> g_GiveBlessingsRequested{ false };
+std::atomic<bool> g_RemoveBlessingsRequested{ false };
+bool g_BlessingPick[kMaxBlessingPick] = {};
 bool g_PickFusion = false;
 bool g_TalentPick[kMaxTalentPick] = {};
 bool g_FillGold = false;
@@ -94,10 +106,16 @@ const Setting kSettings[] = {
     { "InscriptionCount", nullptr, &g_InscriptionCount, nullptr, 0.0f, 6.0f },
     { "LuckyMultiplier", nullptr, &g_LuckyMultiplier, nullptr, 1.0f, 1000000.0f },
     { "ChooseAll", &g_ChooseAll },
+    { "IgnoreInvincible", &g_IgnoreInvincible },
+    { "NoSpawnDelay", &g_NoSpawnDelay },
     { "NoDamageCap", &g_NoDamageCap },
     { "ElementMultiplier", nullptr, nullptr, &g_ElementMultiplier, 1.0f, 20.0f },
     { "ExplosionRadiusMultiplier", nullptr, nullptr, &g_ExplosionRadiusMultiplier, 1.0f, 15.0f },
     { "CritMultiplier", nullptr, nullptr, &g_CritMultiplier, 1.0f, 100.0f },
+    { "PickupRangeMultiplier", nullptr, nullptr, &g_PickupRangeMultiplier, 1.0f, 100.0f },
+    { "HitThroughWalls", &g_HitThroughWalls },
+    { "WallHitAngle", nullptr, nullptr, &g_WallHitAngle, 1.0f, 45.0f },
+    { "AreaHitRadius", nullptr, nullptr, &g_AreaHitRadius, 0.0f, 100.0f },
     { "MonsterHealthMultiplier", nullptr, nullptr, &g_MonsterHealthMultiplier, 0.1f, 1000.0f },
     { "FreeReroll", &g_FreeReroll },
     { "EarlyArmory", &g_EarlyArmory },

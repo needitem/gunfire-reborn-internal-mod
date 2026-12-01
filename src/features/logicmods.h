@@ -7,7 +7,7 @@ namespace LogicMods {
 void Init();
 void Shutdown();
 
-enum Feature { Caps, Reroll, Relics, Fusion, Challenges, Armory, GodBit, Elements, Monsters, FreeAmmo, Luck, ShopRelics, Gemini, ChooseAll, Radius, Crit, FeatureCount };
+enum Feature { Caps, Reroll, Relics, Fusion, Challenges, Armory, GodBit, Elements, Monsters, FreeAmmo, Luck, ShopRelics, Gemini, ChooseAll, Radius, Crit, Immunity, SpawnDelay, LogicCall, Pierce, FeatureCount };
 const char* Status(Feature feature);
 // True while the logic itself creates every scroll enhanced.
 bool AddRelicPatched();

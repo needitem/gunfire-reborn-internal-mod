@@ -17,6 +17,9 @@ GetMainCameraComDirect_t g_GetMainCameraComDirect = nullptr;
 namespace {
 Il2CppMethod* s_GetPlayer = nullptr;
 Il2CppMethod* s_GetMonsters = nullptr;
+Il2CppMethod* s_IsLive = nullptr;
+Il2CppMethod* s_IsPetrified = nullptr;
+Il2CppMethod* s_IsIgnoreDamage = nullptr;
 Il2CppMethod* s_GetSpeed = nullptr;
 Il2CppMethod* s_SetSpeed = nullptr;
 Il2CppMethod* s_GetChooseAll = nullptr;
@@ -45,6 +48,9 @@ bool InitGame() {
     g_PlayerDictField = il2cpp_class_get_field_from_name(playerManager, "PlayerDict");
 
     auto playerObject = il2::Class(g_ImgCSharp, "", "NewPlayerObject");
+    s_IsLive = il2::Method(playerObject, "IsLive", 0);
+    s_IsPetrified = il2::Method(playerObject, "IsPetrochemical", 0);
+    s_IsIgnoreDamage = il2::Method(playerObject, "IsIgnoredamage", 0);
     g_Off.objectId = il2::FieldOffset(playerObject, "ObjectID", g_Off.objectId);
     g_Off.sid = il2::FieldOffset(playerObject, "SID", g_Off.sid);
     g_Off.playerProp = il2::FieldOffset(playerObject, "playerProp", g_Off.playerProp);
@@ -100,6 +106,16 @@ bool IsLocalPlayer(void* playerObject) {
 
 Il2CppObject* GetMonsters() {
     return il2::Invoke(s_GetMonsters, nullptr);
+}
+
+// A check the game no longer has (renamed method) leaves the monster shootable.
+bool IsShootable(Il2CppObject* monster) {
+    if (!monster) return false;
+    bool live = true, petrified = false, invincible = false;
+    if (s_IsLive) il2::Get(s_IsLive, monster, live);
+    if (s_IsPetrified) il2::Get(s_IsPetrified, monster, petrified);
+    if (s_IsIgnoreDamage && !g_IgnoreInvincible) il2::Get(s_IsIgnoreDamage, monster, invincible);
+    return live && !petrified && !invincible;
 }
 
 bool GetCameraRay(Vector3& pos, Vector3& forward) {

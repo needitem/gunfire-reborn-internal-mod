@@ -30,10 +30,19 @@ extern bool g_MaxDefense;
 extern bool g_NoDamageCap;
 // Scroll choices and the Ascension goblet always offer "take all".
 extern bool g_ChooseAll;
+// Damage ignores invincibility states (monsters and heroes alike).
+extern bool g_IgnoreInvincible;
+// Monster groups appear as soon as they are triggered.
+extern bool g_NoSpawnDelay;
 // Every shot is a Lucky Shot at this damage multiplier; 1 leaves the game alone.
 extern int g_LuckyMultiplier;
 // Multiplier on the explosion radius of weapons that explode; 1 leaves them alone.
 extern float g_ExplosionRadiusMultiplier;
+// Hit report (features/hitreport.cpp): radius in metres, 0 is off; angle in degrees from the crosshair.
+extern float g_PickupRangeMultiplier;
+extern bool g_HitThroughWalls;
+extern float g_WallHitAngle;
+extern float g_AreaHitRadius;
 // Multiplier on the held weapons' critical damage value; 1 leaves it alone.
 extern float g_CritMultiplier;
 // Multiplier on the element-versus-health-type damage factors; 1 leaves them alone.
@@ -50,6 +59,15 @@ constexpr int kMaxRelicPick = 256;
 constexpr int kMaxTalentPick = 32;
 extern bool g_PickRelics;
 extern bool g_RelicPick[kMaxRelicPick];
+// Set by the menu, taken by the logic worker: one call into the logic each (logic/pycall.h).
+extern std::atomic<bool> g_GiveRelicsRequested;
+extern std::atomic<bool> g_KillRoomRequested;
+extern std::atomic<bool> g_SpawnAllRequested;
+extern std::atomic<bool> g_GiveBlessingsRequested;
+extern std::atomic<bool> g_RemoveBlessingsRequested;
+// Indexed like kBlessings (blessingids.h).
+constexpr int kMaxBlessingPick = 160;
+extern bool g_BlessingPick[kMaxBlessingPick];
 extern bool g_PickFusion;
 extern bool g_TalentPick[kMaxTalentPick];
 extern bool g_RapidFire;

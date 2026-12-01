@@ -1,10 +1,12 @@
 #include "logicmods.h"
 #include "relicnames.h"
+#include "blessingids.h"
 #include "settings.h"
 #include "../core/log.h"
 #include "../il2cpp/il2cpp.h"
 #include "../game/game.h"
 #include "../logic/pymem.h"
+#include "../logic/pycall.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -123,6 +125,15 @@ bool LocalRunActive();
 //                      1. The stock game sets the switch in cl_action\\__init__ ::
 //                      CommonSetEventNpcInteract.
 //
+//   Ignore             cl_warrior :: CheckIgnoreDam and IsIgnoreAtt, the instruction pair
+//   invincibility      LOAD_GLOBAL FIGHT_KEY_IGNOREDAMAGE (FIGHT3_KEY_IGNOREATT), BINARY_AND, and an
+//   (SyncStageSpeed)   integer constant 0 in each function.
+//
+//   No spawn delay     cl_warmgr\\levelline\\linenewmonsterctrl (and linemonsterctrl) :: StartSpawn,
+//   (SyncStageSpeed)   LOAD_FAST iDelay, POP_JUMP_IF_TRUE; DelayCreateMonsters, LOAD_FAST
+//                      iDelayFrame, POP_JUMP_IF_FALSE. What triggers a group is the line node graph
+//                      in cl_warmgr\\levelline\\linespawnaction, which is not touched.
+//
 //   Invincibility bit  hero.m_PrivateAttr["SpecialKey"], an attribute with m_BitList whose
 //   (SyncGodBit)       m_CurVal carries FIGHT_KEY_IGNOREDAMAGE (0x100), tested at the top of
 //                      cl_warrior :: ReceiveDamage / ReceiveAttack (IsIgnoreAtt).
@@ -147,9 +158,31 @@ bool LocalRunActive();
 //                      (COMPARE_OP argument 6 -> 8); and in GameAssembly.dll the one call of
 //                      MythWeaponTreasuryManager.HasInjectedAnima followed by test al, al / jnz.
 //
+//   Pierce cost        cl_perform\\cartoon\\mobject :: GetVictimPierceCost, co_consts[2] == 1 (the cost
+//   (SyncPierce)       of a victim that is not a plain obstacle). Goes with Area Hit in
+//                      features/hitreport.cpp, which adds victims to the hit lists the client sends;
+//                      the receiving side is cl_perform\\cartoon\\crt_*.pyc :: HitTargetClient.
+//
+//   Calls into the     Not an edit but a call: logic/pycall.h swaps the interpreter's frame
+//   logic (SyncCalls)  evaluator pointer and runs queued calls when the host next enters the logic.
+//                      What it relies on inside the interpreter is listed there. The functions
+//                      called from here, each found by name on the object or module it belongs to:
+//                        hero.m_RelicCon.AddRelic(id, reason, level)            cl_container\\reliccon
+//                        hero.m_BenedictionCon.AddBenediction(id, 1, reason)    cl_container\\benedictioncon
+//                        hero.m_BenedictionCon.RemoveBenediction(id)
+//                        CommonKillAllMonster(hero, None)                       cl_action\\__init__
+//                        CLineMonsterCtrl.CreateMonsters(group[, wave])         cl_warmgr\\levelline
+//                      A status line "raised <Error>: ..." is the logic's own exception: the
+//                      arguments no longer fit (fn.py shows the current signature). "not found:
+//                      <name>" means the attribute or function was renamed. Only Python functions
+//                      can be called; engine methods such as GetFrameNum are not found by
+//                      PyCall::Method. Blessing ids (blessingids.h) come from the module global
+//                      g_BenedictionLibrary: heapcode.py <dir> glob g_BenedictionLibrary.
+//
 // Related code outside this file that reads the same logic: godmode.cpp (dict lookup and store
 // hooks, inscriptions, scroll level on pickup, currency, magazine, weapon cooldown) and esp.cpp
-// (treasure room rift ids); each has its own note.
+// (treasure room rift ids); each has its own note. Client-side features with their own notes:
+// hitreport.cpp (hit lists), pickup.cpp (pickup radius), aimbot.cpp (target search filter).
 // =============================================================================================
 
 
@@ -1076,6 +1109,172 @@ void SyncChooseAll() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Faster stages. Two sets of one-instruction edits, each turning a value the function loads into a
+// constant already in its co_consts:
+//
+// Ignore invincibility. A warrior is immune while its "SpecialKey" bit attribute has
+// FIGHT_KEY_IGNOREDAMAGE (CWarrior.CheckIgnoreDam, used by ReceiveDamage) or FIGHT3_KEY_IGNOREATT
+// (CWarrior.IsIgnoreAtt, used by ReceiveAttack). Both test `QueryBitAttr("SpecialKey") & MASK` with
+// the mask as a module global; loading the constant 0 instead makes the test false for everyone.
+// That includes the hero: the invincibility bit set by Godmode stops counting, and Godmode is then
+// carried by its guard on the stored HP alone.
+//
+// No spawn delay. A group of monsters is started by StartSpawn, which waits iDelay seconds when it
+// is not zero, and its monsters are created by DelayCreateMonsters after each monster's
+// m_CreateDelayFrame. Loading None in place of the delay makes both take their immediate branch.
+// The groups still follow the stage's own triggers (the previous group dying, entering an area).
+struct LoadEdit {
+    const char* file;
+    const char* function;
+    uint8_t load;         // kOpLoadFast or kOpLoadGlobal
+    const char* name;     // the local or global that is loaded
+    uint8_t next;         // the instruction that follows it
+    bool zero;            // replace with the constant 0, otherwise with None
+};
+constexpr uint8_t kOpLoadGlobal = 111, kOpBinaryAnd = 82;
+constexpr int kCoVarNames = 64;
+
+struct EditGroup {
+    Feature feature;
+    const LoadEdit* edits;
+    int count;
+    std::vector<BytePatch> bytes;
+    unsigned found = 0;
+    bool applied = false;
+    Retry triedAt;
+};
+const LoadEdit kImmunityEdits[] = {
+    { "cl_warrior", "CheckIgnoreDam", kOpLoadGlobal, "FIGHT_KEY_IGNOREDAMAGE", kOpBinaryAnd, true },
+    { "cl_warrior", "IsIgnoreAtt", kOpLoadGlobal, "FIGHT3_KEY_IGNOREATT", kOpBinaryAnd, true },
+};
+const LoadEdit kSpawnEdits[] = {
+    { "linenewmonsterctrl", "StartSpawn", kOpLoadFast, "iDelay", kOpJumpIfTrue, false },
+    { "linenewmonsterctrl", "DelayCreateMonsters", kOpLoadFast, "iDelayFrame", Py::Co::kJumpIfFalse, false },
+    { "linemonsterctrl", "StartSpawn", kOpLoadFast, "iDelay", kOpJumpIfTrue, false },
+    { "linemonsterctrl", "DelayCreateMonsters", kOpLoadFast, "iDelayFrame", Py::Co::kJumpIfFalse, false },
+};
+EditGroup s_immunityEdits = { Immunity, kImmunityEdits, 2 };
+EditGroup s_spawnEdits = { SpawnDelay, kSpawnEdits, 4 };
+
+bool FindLoadEdit(void* code, const LoadEdit& edit, std::vector<BytePatch>& out) {
+    void* bytes = Py::Ptr((char*)code + Py::Co::kCode);
+    auto size = Py::Get<long long>((char*)bytes + 16);
+    if (size <= 0 || size >= 65536) return false;
+    std::vector<uint8_t> body((size_t)size);
+    if (!Py::Copy((char*)bytes + Py::Co::kBytesData, body.data(), body.size())) return false;
+    auto separator = std::find(body.begin(), body.end(), Py::Co::kSeparator);
+    if (separator == body.end()) return false;
+    int opCount = (int)(separator - body.begin());
+    std::vector<int> argumentAt(opCount);
+    int offset = 0;
+    for (int i = 0; i < opCount; i++) {
+        argumentAt[i] = offset;
+        offset += Py::Co::IsWide(body[i]) ? 2 : 1;
+    }
+    if (offset > (int)body.size() - opCount - 1) return false;
+    const uint8_t* arguments = body.data() + opCount + 1;
+    void** names = nullptr;
+    int nameCount = Py::Items(Py::Ptr((char*)code + (edit.load == kOpLoadFast ? kCoVarNames : Py::Co::kNames)), &names);
+    void** consts = nullptr;
+    int constCount = Py::Items(Py::Ptr((char*)code + Py::Co::kConsts), &consts);
+    int target = -1;
+    for (int i = 0; i < constCount && i < 256 && target < 0; i++) {
+        void* object = Py::Ptr(consts + i);
+        long long value;
+        char type[16];
+        if (edit.zero) {
+            if (Py::TypeOf(object) == Py::ty.integer && Py::Int(object, value) && value == 0) target = i;
+        } else if (Py::TypeName(Py::TypeOf(object), type, sizeof(type)) && !strcmp(type, "NoneType")) {
+            target = i;
+        }
+    }
+    if (target < 0) return false;
+    uint8_t* base = (uint8_t*)bytes + Py::Co::kBytesData;
+    for (int i = 0; i + 1 < opCount; i++) {
+        if (body[i + 1] != edit.next) continue;
+        uint8_t argument = arguments[argumentAt[i]];
+        bool stock = body[i] == edit.load && argument < nameCount && Py::StrIs(Py::Ptr(names + argument), edit.name);
+        if (!stock) continue;
+        out.push_back({ base + i, { edit.load }, { kOpLoadConst }, 1, false });
+        out.push_back({ base + opCount + 1 + argumentAt[i], { argument }, { (uint8_t)target }, 1, false });
+        return true;
+    }
+    return false;
+}
+
+void SyncEditGroup(EditGroup& group, bool on, int required, const char* appliedText) {
+    if (!on && !group.applied) {
+        Note(group.feature, "off");
+        return;
+    }
+    unsigned all = (1u << group.count) - 1;
+    if (on && group.found != all && group.triedAt.Due()) {
+        for (void* code : Py::CodeObjects()) {
+            for (int i = 0; i < group.count; i++) {
+                if (group.found & (1u << i)) continue;
+                const LoadEdit& edit = group.edits[i];
+                if (!Py::CodeIs(code, edit.function, edit.file, 0)) continue;
+                if (FindLoadEdit(code, edit, group.bytes)) group.found |= 1u << i;
+            }
+        }
+    }
+    int have = 0;
+    for (int i = 0; i < group.count; i++) have += (group.found >> i) & 1;
+    if (on && have < required) {
+        Note(group.feature, "waiting: %d of %d found (start a run)", have, group.count);
+        return;
+    }
+    static size_t written[FeatureCount] = {};
+    if (on != group.applied || (on && written[group.feature] != group.bytes.size())) {
+        // Argument first when switching on, opcode first when switching off, so the instruction in
+        // between is always one of the two valid forms.
+        for (size_t i = 0; i + 1 < group.bytes.size(); i += 2) {
+            WriteBytes(group.bytes[on ? i + 1 : i], on);
+            WriteBytes(group.bytes[on ? i : i + 1], on);
+        }
+        group.applied = on;
+        written[group.feature] = group.bytes.size();
+    }
+    Note(group.feature, on ? appliedText : "off");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pierce cost. A bullet's hit list (see features/hitreport.cpp) is read until its pierce count is
+// spent; CBaseCartoon.GetVictimPierceCost (cl_perform\\cartoon\\mobject) charges 1 per victim that is
+// not a plain obstacle. With the constant 1 repointed to 0 a list is read to its end, so Area Hit
+// reaches every monster it reported. Bullets that charge a literal 1 themselves (crt_rangespread)
+// keep the pierce count of their weapon. Check with  fn.py <dir> "cartoon\\mobject" "^GetVictimPierceCost$".
+
+CodeConst s_pierceCost = { "cartoon\\mobject", "GetVictimPierceCost", 0, 2, { 1, 0 } };
+Retry s_pierceTriedAt;
+
+void SyncPierce() {
+    bool on = g_AreaHitRadius > 0.0f;
+    if (!on && !s_pierceCost.swap.applied) {
+        Note(Pierce, "off");
+        return;
+    }
+    if (s_pierceCost.swap.slots.empty() && s_pierceTriedAt.Due()) {
+        for (void* code : Py::CodeObjects()) {
+            if (!Py::CodeIs(code, s_pierceCost.name, s_pierceCost.file, s_pierceCost.line)) continue;
+            if (void** slot = ConstSlot(code, s_pierceCost.index)) s_pierceCost.swap.Adopt(slot);
+        }
+    }
+    if (s_pierceCost.swap.slots.empty()) {
+        Note(Pierce, "waiting: pierce limit stays (guest, or not in a run yet)");
+        return;
+    }
+    s_pierceCost.swap.Apply(on);
+    Note(Pierce, on ? "applied: no pierce limit (host or solo)" : "off");
+}
+
+void SyncStageSpeed() {
+    SyncEditGroup(s_immunityEdits, g_IgnoreInvincible, 2, "applied: nothing is immune to damage (host or solo)");
+    // The older controller is not loaded in every mode, so one pair is enough.
+    SyncEditGroup(s_spawnEdits, g_NoSpawnDelay, 2, "applied: monster groups appear without delay (host or solo)");
+}
+
+// ---------------------------------------------------------------------------------------------
 // Invincibility bit. CWarrior.ReceiveDamage returns before any damage is computed when the
 // SpecialKey bit attribute has FIGHT_KEY_IGNOREDAMAGE set. The game recomputes the value as buffs
 // come and go, so the bit is put back every pass; the store hook in godmode.cpp stays as the net.
@@ -1959,6 +2158,7 @@ void ReleaseCodeListWhenDone() {
     bool chooseAllPending = false;
     for (const CodeConst& c : s_chooseAllConsts) chooseAllPending = chooseAllPending || (g_ChooseAll && c.swap.slots.empty());
     chooseAllPending = chooseAllPending || (g_ChooseAll && s_noLimitFound != 3);
+    chooseAllPending = chooseAllPending || (g_IgnoreInvincible && s_immunityEdits.found != 3) || (g_NoSpawnDelay && (s_spawnEdits.found & 3) != 3 && (s_spawnEdits.found & 12) != 12);
     if (!rerollPending && !armoryPending && !shopPending && !chooseAllPending) Py::ReleaseCodeObjects();
 }
 
@@ -1972,8 +2172,17 @@ void RestoreAll() {
     s_shopRelicLevel.swap.Apply(false);
     s_rewardRelicLevel.swap.Apply(false);
     for (CodeConst& c : s_chooseAllConsts) c.swap.Apply(false);
+    s_pierceCost.swap.Apply(false);
     for (const BytePatch& patch : s_noLimitBytes) WriteBytes(patch, false);
     SyncGobletSwitch(false);
+    for (EditGroup* group : { &s_immunityEdits, &s_spawnEdits }) {
+        if (!group->applied) continue;
+        for (size_t i = 0; i + 1 < group->bytes.size(); i += 2) {
+            WriteBytes(group->bytes[i], false);
+            WriteBytes(group->bytes[i + 1], false);
+        }
+        group->applied = false;
+    }
     SyncAddRelic(false);
     for (const BytePatch& patch : s_shopRelicBytes) WriteBytes(patch, false);
     if (s_relicActive) RestoreRelics();
@@ -2007,12 +2216,194 @@ void RestoreAll() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Calls into the logic (logic/pycall.h). Requests come from the menu as flags; each becomes one or
+// more calls that the logic thread runs the next time the host enters it. All of this needs the
+// logic to run on this machine (host or solo).
+//   Give scrolls:   hero.m_RelicCon.AddRelic(id, "gm", level)   cl_container\\reliccon; the function
+//                   every scroll source ends in. Level 2 is put back to the scroll's m_MaxLevel.
+//   Blessings:      hero.m_BenedictionCon.AddBenediction(id, 1, reason) / RemoveBenediction(id)
+//                   cl_container\\benedictioncon; what the blessing NPC calls on a choice. The limit of
+//                   three (MAX_BENE_CNT) and the price are checked by the NPC only.
+//   Kill the room:  cl_action.CommonKillAllMonster(hero, None)   damages every monster of the hero's
+//                   scene by its HP; bosses and attached parts are left out by the game.
+//   Spawn all:      CLineMonsterCtrl.CreateMonsters for every waiting wave of the controllers that
+//                   already have monsters out. m_GroupInfo = {group: {"Wait": {wave: ..}, "Live": [..]}}.
+//                   Two controllers share the class name: cl_warmgr\\levelline\\linenewmonsterctrl takes
+//                   (group) and creates the next wave, linemonsterctrl takes (group, wave). A group the
+//                   stage starts later finds nothing waiting and does nothing.
+// Check after an update:  fn.py <dir> reliccon "^AddRelic$"; benedictioncon "^AddBenediction$";
+//   "cl_action\\__init__" "^CommonKillAllMonster$"; linenewmonsterctrl "^(StartSpawn|CreateMonsters)$".
+
+constexpr int kCoArgCount = 16;
+constexpr int kFunctionCode = 16;
+unsigned s_callsSeen = 0;
+void* s_killAll = nullptr;
+Retry s_killAllTriedAt;
+std::vector<void*> s_spawnClasses;
+
+bool PostCall(const char* label, void* function, void* self, void* a = nullptr, void* b = nullptr, void* c = nullptr) {
+    PyCall::Call call = {};
+    strncpy_s(call.label, label, _TRUNCATE);
+    call.callable = function;
+    call.selfType = Py::TypeOf(self);
+    call.args[call.count++] = self;
+    for (void* argument : { a, b, c }) {
+        if (argument) call.args[call.count++] = argument;
+    }
+    if (PyCall::Post(call)) return true;
+    Note(LogicCall, "too many calls waiting");
+    return false;
+}
+
+void* CodeOf(void* function) {
+    return Py::Ptr((char*)function + kFunctionCode);
+}
+
+void* ConstOfType(void* function, const char* typeName, const char* text = nullptr) {
+    void** consts = nullptr;
+    int count = Py::Items(Py::Ptr((char*)CodeOf(function) + Py::Co::kConsts), &consts);
+    for (int i = 0; i < count; i++) {
+        void* object = Py::Ptr(consts + i);
+        char type[16];
+        if (!Py::TypeName(Py::TypeOf(object), type, sizeof(type)) || strcmp(type, typeName)) continue;
+        if (!text || Py::StrIs(object, text)) return object;
+    }
+    return nullptr;
+}
+
+// The reason string of a call: a constant of the function when it has the wanted one, its own name
+// otherwise. "gm" keeps AddRelic from logging a duplicate scroll as an error.
+void* Reason(void* function, const char* preferred) {
+    if (Py::StrIs(s_addRelicConst.original, preferred)) return s_addRelicConst.original;
+    void* found = ConstOfType(function, "str", preferred);
+    return found ? found : Py::Ptr((char*)CodeOf(function) + Py::Co::kName);
+}
+
+void GiveRelics() {
+    void* container = Py::AttrValue(s_hero, "m_RelicCon");
+    void* addRelic = container ? PyCall::Method(container, "AddRelic") : nullptr;
+    if (!addRelic) {
+        Note(LogicCall, "not found: m_RelicCon.AddRelic");
+        return;
+    }
+    void* reason = Reason(addRelic, "gm");
+    void* level = Py::Long(g_UpgradeRelics ? 2 : 1);
+    for (int i = 0; i < kRelicNameCount && i < kMaxRelicPick; i++) {
+        if (!g_RelicPick[i]) continue;
+        char label[32];
+        _snprintf_s(label, sizeof(label), _TRUNCATE, "scroll %d", kRelicNames[i].id);
+        PostCall(label, addRelic, container, Py::Long(kRelicNames[i].id), reason, level);
+    }
+}
+
+void ChangeBlessings(bool give) {
+    void* container = Py::AttrValue(s_hero, "m_BenedictionCon");
+    void* function = container ? PyCall::Method(container, give ? "AddBenediction" : "RemoveBenediction") : nullptr;
+    if (!function) {
+        Note(LogicCall, "not found: m_BenedictionCon.%s", give ? "AddBenediction" : "RemoveBenediction");
+        return;
+    }
+    void* reason = give ? Reason(function, "") : nullptr;
+    for (int i = 0; i < kBlessingCount && i < kMaxBlessingPick; i++) {
+        if (!g_BlessingPick[i]) continue;
+        char label[32];
+        _snprintf_s(label, sizeof(label), _TRUNCATE, "blessing %d", kBlessings[i].id);
+        if (give) PostCall(label, function, container, Py::Long(kBlessings[i].id), Py::Long(1), reason);
+        else PostCall(label, function, container, Py::Long(kBlessings[i].id));
+    }
+}
+
+void KillRoom() {
+    if (!s_killAll && s_killAllTriedAt.Due()) s_killAll = PyCall::Function("CommonKillAllMonster", "cl_action\\__init__");
+    void* none = s_killAll ? ConstOfType(s_killAll, "NoneType") : nullptr;
+    if (!none) {
+        Note(LogicCall, "not found: CommonKillAllMonster");
+        return;
+    }
+    PostCall("kill room", s_killAll, s_hero, none);
+}
+
+int ListSize(void* list) {
+    void** items = nullptr;
+    int count = Py::Items(list, &items);
+    return count > 0 ? count : 0;
+}
+
+void SpawnAll() {
+    if (s_spawnClasses.empty()) Py::FindClasses("CLineMonsterCtrl", s_spawnClasses);
+    std::vector<void*> controllers;
+    if (!s_spawnClasses.empty()) Py::Instances(s_spawnClasses.data(), (int)s_spawnClasses.size(), controllers);
+    int waves = 0;
+    for (void* controller : controllers) {
+        std::vector<Py::Entry> groups;
+        if (!Py::Entries(Py::AttrValue(controller, "m_GroupInfo"), groups, 256)) continue;
+        // Only a room whose fight has begun: a controller with nothing alive belongs to a room not
+        // entered yet, or to one that is over.
+        bool active = false;
+        for (const Py::Entry& group : groups) active = active || ListSize(Py::Ptr(Py::Find(group.value, "Live"))) > 0;
+        void* create = active ? PyCall::Method(controller, "CreateMonsters") : nullptr;
+        if (!create) continue;
+        bool takesWave = Py::Get<int>((char*)CodeOf(create) + kCoArgCount) == 3;
+        for (const Py::Entry& group : groups) {
+            long long id;
+            std::vector<Py::Entry> waiting;
+            void** wait = Py::Find(group.value, "Wait");
+            if (!Py::Int(group.key, id) || !wait || !Py::Entries(Py::Ptr(wait), waiting, 256)) continue;
+            for (const Py::Entry& wave : waiting) {
+                long long index;
+                if (takesWave && !Py::Int(wave.key, index)) continue;
+                if (!PostCall("spawn", create, controller, Py::Long(id), takesWave ? Py::Long(index) : nullptr)) return;
+                waves++;
+            }
+        }
+    }
+    if (!waves) Note(LogicCall, "spawn: nothing waiting (press it once the first monsters are out)");
+}
+
+void SyncCalls() {
+    char status[128] = "";
+    bool wanted = g_GiveRelicsRequested || g_GiveBlessingsRequested || g_RemoveBlessingsRequested || g_KillRoomRequested || g_SpawnAllRequested;
+    if (!PyCall::Install(status, sizeof(status))) {
+        if (status[0]) Note(LogicCall, "%s", status);
+        g_GiveRelicsRequested = g_GiveBlessingsRequested = g_RemoveBlessingsRequested = false;
+        g_KillRoomRequested = g_SpawnAllRequested = false;
+        return;
+    }
+    if (wanted) {
+        bool relics = g_GiveRelicsRequested.exchange(false);
+        bool bless = g_GiveBlessingsRequested.exchange(false);
+        bool unbless = g_RemoveBlessingsRequested.exchange(false);
+        bool kill = g_KillRoomRequested.exchange(false);
+        bool spawn = g_SpawnAllRequested.exchange(false);
+        if (!s_hero || !IsHeroClass(Py::TypeOf(s_hero))) {
+            Note(LogicCall, "no hero: start a run as host or solo");
+        } else {
+            if (relics) GiveRelics();
+            if (bless) ChangeBlessings(true);
+            if (unbless) ChangeBlessings(false);
+            if (spawn) SpawnAll();
+            if (kill) KillRoom();
+        }
+    }
+    PyCall::Expire();
+    char text[160];
+    unsigned finished = PyCall::Results(text, sizeof(text));
+    if (text[0] && (finished != s_callsSeen || strstr(text, "not running"))) {
+        s_callsSeen = finished;
+        Note(LogicCall, "%s", text);
+    } else if (!strcmp(s_status[LogicCall], "starting")) {
+        Note(LogicCall, "ready");
+    }
+}
+
 // The invincibility bit is rewritten by the game as buffs change, so it is checked every pass; the
 // rest holds its state and is looked at once a second.
 void Pass(bool slow) {
     __try {
         ResolveRun();
         SyncGodBit();
+        SyncCalls();
         if (!slow) return;
         SyncCaps();
         SyncDebugFlags();
@@ -2023,6 +2414,8 @@ void Pass(bool slow) {
         SyncReroll();
         SyncShopRelics();
         SyncChooseAll();
+        SyncStageSpeed();
+        SyncPierce();
         SyncRelics();
         SyncFusion();
         SyncChallenges();
@@ -2047,6 +2440,7 @@ void Worker() {
         if (!Py::Init()) continue;
         Pass(pass++ % kSlowPassEvery == 0);
     }
+    PyCall::Remove();
     if (Py::Init()) RestoreGuarded();
     if (attached && il2cpp_thread_detach) il2cpp_thread_detach(attached);
 }

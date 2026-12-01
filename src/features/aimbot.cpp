@@ -35,6 +35,13 @@ GameHook hkEnableCtrl{ "SkillBolt", "RayCastCartoon", "EnableCtrl", 16 };
 GameHook hkEnable{ "SkillBolt", "RayCastCartoon", "Enable", 14 };
 
 GameHook hkPartIndex{ "", "Mon_Hit_Part", "GetIndexByPartName", 1 };
+// The game's own target search, which the weak-point lock (weaklock.cpp) relies on. Every search goes
+// GetLockMonsterInRange -> GetMonstersInRange, which stores its arguments in the manager, ->
+// LockMonster(), which walks the monsters and reads two of them: lockPetrochemical (false skips
+// petrified monsters) and isIgnoreWudi (true skips invincible ones).
+GameHook hkLockMonster{ "", "WarSelectTargetManager", "LockMonster", 0 };
+int s_lockPetrifiedOffset = 0xde;
+int s_ignoreInvincibleOffset = 0xe1;
 // Every weapon type recomputes AttackSkillBase.PerformCD in its own SetMainPerformCD override.
 constexpr const char* kShootClasses[] = {
     "ASAllBulletShoot", "ASAutoChargeShoot", "ASAutoFire", "ASAutoShoot", "ASContinueShoot",
@@ -119,7 +126,7 @@ void Scan(const Vector3& camPos, const Vector3& camFwd) {
     for (int i = 0; i < count; i++) {
         void* args[] = { &i };
         auto monster = il2::Invoke(s_ListGetItem, monsters, args);
-        if (!monster) continue;
+        if (!monster || !IsShootable(monster)) continue;
 
         auto bodyPart = *(void**)((char*)monster + g_Off.bodyPartCom);
         if (!bodyPart) { stats.noBodyPart++; continue; }
@@ -170,6 +177,25 @@ int PartIndexDetour(void* partName, void* method) {
     if (!(kOrdinaryPartMask & (1u << part))) return part;
     InterlockedIncrement(&s_forcedWeakHits);
     return kPartWeakness;
+}
+
+// While Silent Aim is on, no search locks onto a monster a shot is wasted on. Invincible monsters
+// stay targets when Ignore Invincibility makes them take damage.
+void LockMonsterDetour(void* self, void* method) {
+    hkLockMonster.Hit();
+    auto original = hkLockMonster.Orig<void (*)(void*, void*)>();
+    if (!g_SilentAimEnabled || !self) {
+        original(self, method);
+        return;
+    }
+    auto petrified = (bool*)self + s_lockPetrifiedOffset;
+    auto invincible = (bool*)self + s_ignoreInvincibleOffset;
+    bool savedPetrified = *petrified, savedInvincible = *invincible;
+    *petrified = false;
+    if (!g_IgnoreInvincible) *invincible = true;
+    original(self, method);
+    *petrified = savedPetrified;
+    *invincible = savedInvincible;
 }
 
 float BulletSpeed(float speed) {
@@ -341,6 +367,11 @@ void Aimbot::Init() {
     AddHook(hkEnableCtrl, &EnableCtrlDetour);
     AddHook(hkEnable, &EnableDetour);
     AddHook(hkPartIndex, &PartIndexDetour);
+    if (auto selector = il2::Class(g_ImgCSharp, "", "WarSelectTargetManager")) {
+        s_lockPetrifiedOffset = il2::FieldOffset(selector, "lockPetrochemical", s_lockPetrifiedOffset);
+        s_ignoreInvincibleOffset = il2::FieldOffset(selector, "isIgnoreWudi", s_ignoreInvincibleOffset);
+        AddHook(hkLockMonster, &LockMonsterDetour);
+    }
     s_performCDOffset = il2::FieldOffset(il2::Class(g_ImgCSharp, "", "AttackSkillBase"), "PerformCD", s_performCDOffset);
     AddPerformCDHooks<0>();
     AddOnDownHooks<0>();
